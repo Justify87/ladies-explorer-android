@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import de.justify87.ladiesexplorer.core.*
 import de.justify87.ladiesexplorer.LadiesApplication
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -16,25 +15,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-
-data class HomeUiState(
-    val loading: Boolean = true,
-    val schemaVersion: String? = null,
-    val personCount: String = "0",
-    val sourceProfileCount: String = "0",
-    val listingCount: String = "0",
-    val debugLoggingEnabled: Boolean = false,
-    val httpCaptureMode: CaptureMode = CaptureMode.OFF,
-    val httpCaptureEntries: UInt = 0u,
-    val httpCaptureBytes: ULong = 0uL,
-    val httpCaptureStopped: Boolean = false,
-    val httpCaptureError: String? = null,
-    val diagnosticAvailable: Boolean = false,
-    val diagnosticSizeBytes: Long = 0,
-    val diagnosticLastError: String? = null,
-    val error: String? = null,
-)
 
 data class SavedStatusProgress(
     val total: Int = 0,
@@ -140,8 +120,7 @@ data class SearchUiState(
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val core = (app as LadiesApplication).coreStore
-    private val _uiState = MutableStateFlow(HomeUiState())
-    val uiState: StateFlow<HomeUiState> = _uiState
+    private val home = (app as LadiesApplication).homeRepository
     private val _discoverState = MutableStateFlow(DiscoverUiState(
         replayLikes = core.replayLikes(), globalVisibility = core.globalResultVisibility(),
     ))
@@ -214,8 +193,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var searchRun: Job? = null
     private var searchControl: RequestControl? = null
     private var searchTicket = 0L
-    private var homeRun: Job? = null
-    private var homeRefreshPending = false
     private var previewControl: RequestControl? = null
     private var previewJob: Job? = null
     private var filterJob: Job? = null
@@ -353,7 +330,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal val savedSearch = SavedSearchController(
         scope = viewModelScope,
         store = SavedSearchStore(core),
-        canOperate = { !hasProfileEditor && _searchUiState.value.defaultReady && !_searchUiState.value.defaultSaving && !_searchUiState.value.loading && !_uiState.value.loading && !_discoverState.value.busy && !_searchUiState.value.profileOpen },
+        canOperate = { !hasProfileEditor && _searchUiState.value.defaultReady && !_searchUiState.value.defaultSaving && !_searchUiState.value.loading && !home.state.value.loading && !_discoverState.value.busy && !_searchUiState.value.profileOpen },
         ordinaryDraft = { SearchDraft.from(_searchUiState.value) },
         onSourceFinished = { refreshAfterSourceSearch() },
     )
@@ -383,7 +360,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 epoch = { discoveryEpoch }, nextEpoch = { ++discoveryEpoch },
                 pending = { swipeInvalidation.pending }, projectDiscovery = ::projectDiscovery,
                 discovery = ::refreshDiscovery, savedSearch = savedSearch::refreshProjection,
-                map = { refreshMap() }, home = ::refresh,
+                map = { refreshMap() }, home = home::refresh,
                 admitSwipe = { admittedSwipe(it) != null },
                 beginMerge = { invalidateSwipeActions() },
                 mergeCommitted = ::onIdentityMergeCommitted,
@@ -409,7 +386,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _searchUiState.update { it.copy(defaultReady = true) }
             }
         }
-        refresh()
+        home.refresh()
         refreshDiscovery()
         refreshSearchDefinitions()
     }
@@ -582,7 +559,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun refreshAfterSourceSearch(invalidateProfileWindow: Boolean = true) {
         if (invalidateProfileWindow && swipeVisible) invalidateSwipeProfilesLocally()
         refreshDiscovery()
-        refresh()
+        home.refresh()
         refreshFilterCatalog()
     }
 
@@ -594,7 +571,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun startSearch(request: SearchRequest, local: LocalVisibility) {
-        if (hasProfileEditor || searchRun != null ||!_searchUiState.value.defaultReady || _searchUiState.value.defaultSaving || _searchUiState.value.loading || savedSearch.state.value.busy || _uiState.value.loading || _discoverState.value.busy) return
+        if (hasProfileEditor || searchRun != null ||!_searchUiState.value.defaultReady || _searchUiState.value.defaultSaving || _searchUiState.value.loading || savedSearch.state.value.busy || home.state.value.loading || _discoverState.value.busy) return
         invalidateSwipeActions(invalidateProfiles = true)
         cancelPreview()
         val control = RequestControl()
@@ -926,13 +903,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     internal fun setSettingsReplayLikes(replay: Boolean) {
-        if (hasProfileEditor || swipeVisible || _uiState.value.loading ||
+        if (hasProfileEditor || swipeVisible || home.state.value.loading ||
             !discoveryIdle(_discoverState.value, _searchUiState.value)) return
         applyReplayLikes(replay)
     }
 
     internal fun setSettingsGlobalVisibility(value: GlobalResultVisibility) {
-        if (hasProfileEditor || swipeVisible || _uiState.value.loading ||
+        if (hasProfileEditor || swipeVisible || home.state.value.loading ||
             !discoveryIdle(_discoverState.value, _searchUiState.value) ||
             _discoverState.value.globalVisibility == value) return
         invalidateSwipeActions(clearMergeNotice = false)
@@ -1281,98 +1258,4 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     internal fun retryProfileProjection(action: DetailRetryAction) = profileOperations.retryProfileProjection(action)
-
-    fun refresh() {
-        if (homeRun != null) {
-            homeRefreshPending = true
-            return
-        }
-        _uiState.update { it.copy(loading=true,error=null) }
-        val run = viewModelScope.launch(start = CoroutineStart.LAZY) {
-            try {
-                val status = core.status()
-                val diagnostic = core.diagnosticStatus()
-                val capture = core.httpCaptureStatus()
-                _uiState.update {
-                    it.copy(schemaVersion=status.schemaVersion.toString(),
-                        personCount=status.personCount.toString(),sourceProfileCount=status.sourceProfileCount.toString(),
-                        listingCount=status.listingCount.toString(),diagnosticAvailable=diagnostic.available,
-                        diagnosticSizeBytes=diagnostic.sizeBytes.toLong(),
-                        debugLoggingEnabled=core.isDebugLoggingEnabled(),
-                        httpCaptureMode=capture.mode,
-                        httpCaptureEntries=capture.entries,
-                        httpCaptureBytes=capture.bytes,
-                        httpCaptureStopped=capture.stopped,
-                        httpCaptureError=capture.lastError,
-                        diagnosticLastError=diagnostic.lastWriteError)
-                }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (failure: Exception) {
-                _uiState.update { it.copy(error=failure.message ?: "Rust-Datenbank nicht verfügbar") }
-            } finally {
-                homeRun = null
-                _uiState.update { it.copy(loading=false) }
-                if (homeRefreshPending) {
-                    homeRefreshPending = false
-                    refresh()
-                }
-            }
-        }
-        homeRun = run
-        run.start()
-    }
-
-    fun setDebugLoggingEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            runCatching { core.setDebugLoggingEnabled(enabled) }
-                .onSuccess { _uiState.update { it.copy(debugLoggingEnabled = core.isDebugLoggingEnabled()) } }
-                .onFailure { failure -> _uiState.update { state -> state.copy(error = failure.message) } }
-        }
-    }
-
-    fun refreshCaptureStatus() {
-        viewModelScope.launch {
-            runCatching { core.httpCaptureStatus() }
-                .onSuccess { capture ->
-                    _uiState.update { state -> state.copy(
-                        httpCaptureMode = capture.mode,
-                        httpCaptureEntries = capture.entries,
-                        httpCaptureBytes = capture.bytes,
-                        httpCaptureStopped = capture.stopped,
-                        httpCaptureError = capture.lastError,
-                    ) }
-                }
-        }
-    }
-
-    fun setHttpCaptureMode(mode: CaptureMode) {
-        viewModelScope.launch {
-            runCatching { core.setHttpCaptureMode(mode) }
-                .onSuccess { capture ->
-                    _uiState.update { state -> state.copy(
-                        httpCaptureMode = capture.mode, httpCaptureEntries = capture.entries,
-                        httpCaptureBytes = capture.bytes, httpCaptureStopped = capture.stopped,
-                        httpCaptureError = capture.lastError,
-                    ) }
-                }
-                .onFailure { failure ->
-                    _uiState.update { state -> state.copy(error = failure.message) }
-                }
-        }
-    }
-
-    fun clearHttpCapture() {
-        viewModelScope.launch {
-            runCatching { core.clearHttpCapture() }
-                .onSuccess { refresh() }
-                .onFailure { failure ->
-                    _uiState.update { state -> state.copy(error = failure.message) }
-                }
-        }
-    }
-
-    suspend fun prepareHarSnapshot(): File = core.createHarSnapshot()
-
-    suspend fun prepareDiagnosticSnapshot(): File = core.createDiagnosticSnapshot()
 }

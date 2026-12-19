@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
+    private val homeRepository by lazy { (application as LadiesApplication).homeRepository }
 
     private val saveDiagnostics = registerForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain")
@@ -28,7 +29,7 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch {
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
-                        val snapshot = viewModel.prepareDiagnosticSnapshot()
+                        val snapshot = homeRepository.prepareDiagnosticSnapshot()
                         try {
                             val output = contentResolver.openOutputStream(uri, "wt")
                                 ?: error("Die Zieldatei konnte nicht geöffnet werden.")
@@ -44,7 +45,7 @@ class MainActivity : ComponentActivity() {
                     onSuccess = { "Debug-Protokoll gespeichert." },
                     onFailure = { "Export fehlgeschlagen: ${it.message}" },
                 ))
-                viewModel.refresh()
+                homeRepository.refresh()
             }
         }
     }
@@ -56,7 +57,7 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch {
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
-                        val snapshot = viewModel.prepareHarSnapshot()
+                        val snapshot = homeRepository.prepareHarSnapshot()
                         try {
                             val output = contentResolver.openOutputStream(uri, "wt")
                                 ?: error("Die Zieldatei konnte nicht geöffnet werden.")
@@ -72,7 +73,7 @@ class MainActivity : ComponentActivity() {
                     onSuccess = { "HAR gespeichert." },
                     onFailure = { "HAR-Export fehlgeschlagen: ${it.message}" },
                 ))
-                viewModel.refresh()
+                homeRepository.refresh()
             }
         }
     }
@@ -90,7 +91,7 @@ class MainActivity : ComponentActivity() {
             val snapshot = runCatching { create() }
                 .getOrElse { failure ->
                     toast("Export fehlgeschlagen: ${failure.message}")
-                    viewModel.refresh()
+                    homeRepository.refresh()
                     return@launch
                 }
             try {
@@ -109,7 +110,7 @@ class MainActivity : ComponentActivity() {
                 snapshot.delete()
                 toast("Teilen fehlgeschlagen: ${failure.message}")
             }
-            viewModel.refresh()
+            homeRepository.refresh()
         }
     }
 
@@ -120,17 +121,18 @@ class MainActivity : ComponentActivity() {
             LadiesTheme {
                 LadiesApp(
                     viewModel = viewModel,
+                    homeRepository = homeRepository,
                     onSaveDiagnostics = {
                         saveDiagnostics.launch("ladies-debug-${System.currentTimeMillis()}.txt")
                     },
                     onShareDiagnostics = {
-                        shareSnapshot("Debug-Protokoll teilen", "text/plain", viewModel::prepareDiagnosticSnapshot)
+                        shareSnapshot("Debug-Protokoll teilen", "text/plain", homeRepository::prepareDiagnosticSnapshot)
                     },
                     onSaveHar = {
                         saveHar.launch("ladies-http-${System.currentTimeMillis()}.har")
                     },
                     onShareHar = {
-                        shareSnapshot("HAR teilen", "application/json", viewModel::prepareHarSnapshot)
+                        shareSnapshot("HAR teilen", "application/json", homeRepository::prepareHarSnapshot)
                     },
                 )
             }

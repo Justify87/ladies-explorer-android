@@ -60,12 +60,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 @Composable
 fun LadiesApp(
     viewModel: MainViewModel,
+    homeRepository: HomeRepository,
     onSaveDiagnostics: () -> Unit,
     onShareDiagnostics: () -> Unit,
     onSaveHar: () -> Unit,
     onShareHar: () -> Unit,
 ) {
-    val home by viewModel.uiState.collectAsStateWithLifecycle()
+    val home by homeRepository.state.collectAsStateWithLifecycle()
     val search by viewModel.searchUiState.collectAsStateWithLifecycle()
     val saved by viewModel.savedSearch.state.collectAsStateWithLifecycle()
     val discovery by viewModel.discoverState.collectAsStateWithLifecycle()
@@ -177,7 +178,7 @@ fun LadiesApp(
         if (destination == RootDestination.Search && saved.result == null) viewModel.refreshSearchDefinitions()
         viewModel.savedSearch.setVisible(destination == RootDestination.Search && !search.profileOpen &&
             lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
-        if (destination == RootDestination.Settings) viewModel.refresh()
+        if (destination == RootDestination.Settings) homeRepository.refresh()
     }
 
     LaunchedEffect(route, home.httpCaptureMode, search.profileOpen) {
@@ -185,7 +186,7 @@ fun LadiesApp(
             !search.profileOpen && home.httpCaptureMode != CaptureMode.OFF) {
             while (true) {
                 delay(2_000)
-                viewModel.refreshCaptureStatus()
+                homeRepository.refreshCaptureStatus()
             }
         }
     }
@@ -480,7 +481,7 @@ fun LadiesApp(
                                 if (route == renderedRoute && route.settingsPane == SettingsPane.Main) {
                                     viewModel.setProfileActionSurface(ProfileActionSurface.NONE)
                                     route = route.openSettings(pane)
-                                    if (pane == SettingsPane.Diagnostics) viewModel.refresh()
+                                    if (pane == SettingsPane.Diagnostics) homeRepository.refresh()
                                 }
                             },
                             globalVisibility = discovery.globalVisibility,
@@ -490,12 +491,12 @@ fun LadiesApp(
                             replayLikes = discovery.replayLikes,
                             replayEnabled = !home.loading && discoveryIdle(discovery, search),
                             onReplayLikes = viewModel::setSettingsReplayLikes,
-                            onRefresh=viewModel::refresh,
+                            onRefresh=homeRepository::refresh,
                             onSaveDiagnostics=onSaveDiagnostics,
                             onShareDiagnostics=onShareDiagnostics,
-                            onDebugLogging=viewModel::setDebugLoggingEnabled,
-                            onCaptureMode=viewModel::setHttpCaptureMode,
-                            onClearHar=viewModel::clearHttpCapture,
+                            onDebugLogging=homeRepository::setDebugLoggingEnabled,
+                            onCaptureMode=homeRepository::setHttpCaptureMode,
+                            onClearHar=homeRepository::clearHttpCapture,
                             onSaveHar=onSaveHar,
                             onShareHar=onShareHar,
                             modifier=modifier,
