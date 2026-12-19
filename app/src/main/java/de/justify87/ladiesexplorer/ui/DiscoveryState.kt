@@ -32,7 +32,7 @@ data class MapMembership(val runId: Long?, val cards: List<DiscoveryCard>) {
 }
 
 internal fun currentMapMembership(discovery: DiscoverUiState, search: SearchUiState): MapMembership? =
-    if (!search.activeProjectionPending && discovery.activeRunId == search.response?.searchRunId)
+    if (!search.activeProjectionPending && search.activeProjectionError == null && discovery.activeRunId == search.response?.searchRunId)
         MapMembership(discovery.activeRunId, discoveryMembership(discovery, search))
     else null
 

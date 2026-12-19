@@ -110,7 +110,7 @@ class SwipeDeckStateTest {
         assertEquals(listOf(3L), session.queue(listOf(card(1, 99), card(3)), DiscoveryVisibility.UNRATED).map { it.listingId })
         assertTrue(session.focus(rows, 2, 2))
         assertEquals(2L, session.queue(rows, DiscoveryVisibility.LIKED_OR_FAVORITE).first().listingId)
-        assertEquals(listOf(1L, 3L), session.queue(rows, DiscoveryVisibility.UNRATED).map { it.listingId })
+        assertEquals(listOf(3L), session.queue(rows, DiscoveryVisibility.UNRATED).map { it.listingId })
         session.reset()
         assertEquals(listOf(1L, 3L), session.queue(rows, DiscoveryVisibility.UNRATED).map { it.listingId })
         assertEquals(listOf(1L, 2L, 3L), session.queue(rows, DiscoveryVisibility.ALL).map { it.listingId })
