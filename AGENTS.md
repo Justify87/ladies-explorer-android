@@ -27,15 +27,15 @@ Lokales Android-Hobbyprojekt (Kotlin/Compose-App, Rust-Core über UniFFI). Verbi
 
 | Thema | Lesen |
 | --- | --- |
-| UI, Compose, Gesten, Barrierefreiheit, Layout | [DESIGN](DESIGN.md) betroffene §1–§7 (§3 Komponenten, §4 Navigation, §5 Profile/Medien); UI-Struktur und Datenfluss: [ARCHITECTURE §5](.project/ARCHITECTURE.md#5-oberfläche-und-navigation) |
+| UI, Compose, Gesten, Barrierefreiheit, Layout | [DESIGN](DESIGN.md) betroffene §1–§7; UI-Datenfluss: [ARCHITECTURE §5](.project/ARCHITECTURE.md#5-oberfläche-und-datenfluss) |
 | Produktziel und -grenzen | [PRODUCT §1](.project/PRODUCT.md#1-produktziel-und-grenzen), [§10](.project/PRODUCT.md#10-weitere-produktgrenzen) |
-| Suche, Filter, Entdecken | [PRODUCT §2](.project/PRODUCT.md#2-suche-und-filter), [§3](.project/PRODUCT.md#3-entdecken-und-entscheidungen) |
-| Profile, Medien, Kontakte, Personen, Historie | [PRODUCT §4](.project/PRODUCT.md#4-profile-medien-und-kontakte), [§5](.project/PRODUCT.md#5-personen-identität-und-historie) |
-| Gespeicherte Personen und Suchen | [PRODUCT §6](.project/PRODUCT.md#6-gespeicherte-personen), [§7](.project/PRODUCT.md#7-gespeicherte-suchen); technisch [ARCHITECTURE §6](.project/ARCHITECTURE.md#6-gespeicherte-personen-und-suchen) |
-| Karte | [PRODUCT §8](.project/PRODUCT.md#8-karte); technisch [ARCHITECTURE §9](.project/ARCHITECTURE.md#9-karte-und-sicherheitsgrenzen) |
-| Einstellungen, lokale Diagnose | [PRODUCT §9](.project/PRODUCT.md#9-einstellungen-und-lokale-diagnose); technisch [ARCHITECTURE §8](.project/ARCHITECTURE.md#8-diagnoseinfrastruktur) |
-| Regressionsreferenzen | [PRODUCT §11](.project/PRODUCT.md#11-bestehende-regressionsreferenzen) |
-| Rust-Core, SQLite, UniFFI, Schichtengrenzen | [ARCHITECTURE §1](.project/ARCHITECTURE.md#1-verbindliche-grenzen)–[§3](.project/ARCHITECTURE.md#3-domäne-und-persistenz), Konsistenz [§7](.project/ARCHITECTURE.md#7-operations--und-konsistenzmodell) |
+| Suche, Meine Suchen, Entdecken, Bewertung | [PRODUCT §2](.project/PRODUCT.md#2-suche-und-meine-suchen), [§3](.project/PRODUCT.md#3-entdecken-und-bewertung) |
+| Profil, Medien, Kontakte, Personen, Zusammenführen | [PRODUCT §4](.project/PRODUCT.md#4-profil), [§5](.project/PRODUCT.md#5-personen-und-zusammenführen) |
+| Gespeichert, Neuigkeiten, Statusprüfung | [PRODUCT §6](.project/PRODUCT.md#6-gespeichert-und-neuigkeiten); technisch [ARCHITECTURE §6](.project/ARCHITECTURE.md#6-schreibmodell) |
+| Hintergrundprüfung, Benachrichtigungen | [PRODUCT §7](.project/PRODUCT.md#7-hintergrundprüfung); technisch [ARCHITECTURE §7](.project/ARCHITECTURE.md#7-hintergrundarbeit) |
+| Karte, Standort | [PRODUCT §8](.project/PRODUCT.md#8-karte); technisch [ARCHITECTURE §9](.project/ARCHITECTURE.md#9-karte-standort-und-android-grenzen) |
+| Einstellungen, Speicher, Diagnose | [PRODUCT §9](.project/PRODUCT.md#9-einstellungen-und-diagnose); technisch [ARCHITECTURE §8](.project/ARCHITECTURE.md#8-diagnose) |
+| Rust-Core, SQLite, UniFFI, Schreibmodell | [ARCHITECTURE §1](.project/ARCHITECTURE.md#1-verbindliche-grenzen)–[§3](.project/ARCHITECTURE.md#3-domäne-und-persistenz), [§6](.project/ARCHITECTURE.md#6-schreibmodell) |
 | Netzwerk, Quellzugriff, Medien, libmpv | [ARCHITECTURE §4](.project/ARCHITECTURE.md#4-quellzugriff-und-medien) |
 | `tools/check_architecture.py`, ARC-Regeln | [ARCHITECTURE §10](.project/ARCHITECTURE.md#10-automatisierte-architekturverträge) |
 | PR, CI-Dispatch, Merge, Distribution | [WORKFLOWS](.project/WORKFLOWS.md) |

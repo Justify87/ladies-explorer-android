@@ -1,183 +1,99 @@
 # Produkt und Funktionen
 
-Fachlicher Soll-Vertrag der eigenständigen lokalen Android-App: Produktziel, Funktionen und Produktgrenzen.
+Fachlicher Soll-Vertrag der eigenständigen lokalen Android-App: Nutzerziele, Funktionen und harte Grenzen. Technik: [ARCHITECTURE](ARCHITECTURE.md), sichtbares UI: [DESIGN](../DESIGN.md).
 
-**Index:** §1 Produktziel und Grenzen | §2 Suche und Filter | §3 Entdecken und Entscheidungen | §4 Profile, Medien und Kontakte | §5 Personen, Identität und Historie | §6 Gespeicherte Personen | §7 Gespeicherte Suchen | §8 Karte | §9 Einstellungen und lokale Diagnose | §10 Weitere Produktgrenzen | §11 Bestehende Regressionsreferenzen
+**Index:** §1 Produktziel und Grenzen | §2 Suche und „Meine Suchen“ | §3 Entdecken und Bewertung | §4 Profil | §5 Personen und Zusammenführen | §6 Gespeichert und Neuigkeiten | §7 Hintergrundprüfung | §8 Karte | §9 Einstellungen und Diagnose | §10 Weitere Produktgrenzen
 
 ## §1 Produktziel und Grenzen
 
-**Zweck:** Auf einem Gerät Profile, Suchergebnisse, Personen, Medien, persönliche Entscheidungen und Historie verwalten.
+**Ziel:** Passende Profile schnell finden, zuverlässig bewerten und im Blick behalten – auf einem Gerät, flüssig und ohne Umwege.
 
-**Nicht Bestandteil:**
-- Separates Backend oder Synchronisierungsdienst; integrierter Messenger oder automatische Nachrichten/Anrufe.
-- KI-Bildanalyse, automatische OCR-/KI-Preiserfassung oder erfundene Daten.
+**Harte Grenzen:**
+- Alle Daten bleiben lokal auf dem Gerät. Kein Backend, keine Synchronisierung, keine Telemetrie.
+- Kein Backup, kein Import, kein Export von Nutzerdaten und kein Gerätetransfer ([D-01](DECISIONS.md)). Interne Schemaentwicklung derselben Datenbank ist keine Datenübernahme; Diagnoseexporte (§9) sind kein Datenübernahmeverfahren.
+- Keine erfundenen Daten: Fehlende Angaben bleiben unbekannt, keine künstlichen Scores, Entfernungen, Statuswerte oder Beträge.
+- Gerätestandort nur ungefähr, im Vordergrund und nur zur Entfernungsberechnung auf der Karte (§8); nie gespeichert oder weitergegeben.
+- Keine automatischen Kontakte: Anrufe, WhatsApp und Originalprofil nur durch ausdrückliche Nutzerhandlung. Kein Messenger, keine KI-Bildanalyse, keine OCR-/KI-Preiserfassung.
 
-**Verbindliche Nutzerentscheidung vom 20.11.2026:** Die frühere Web-App ist obsolet.
+## §2 Suche und „Meine Suchen“
 
-- Keine Datenübernahme aus der Web-App und keine nutzerseitige Datenmigration – unabhängig von Format oder Verfahren (SQL, ZIP, Dateien, Gerätewechsel, Backup/Restore).
-- Keinen Nutzerimport, keine Ersatzmigration und kein Backup-/Restore-Verfahren zur Datenmigration vorhalten oder entwickeln.
-- Daten entstehen nativ in der Android-App. Interne, integritätserhaltende Schemaentwicklung derselben Android-Datenbank ist **keine** Nutzerdatenmigration. Diagnoseexporte sind kein Datenübernahmeverfahren.
+- **Parameter:** Ort, Rubrik, Radius 5/10/20/30/50/70/100 km, Alters-/Größenbereich, Treffpunkt, Kategorien, Merkmale, Services; Werte aus dem belegten Quellkatalog. Kein nutzerseitiges Seitenlimit.
+- **Ablauf:** Filter einstellen → `Suchen`. Die zuletzt ausgeführten Filter sind beim nächsten Öffnen der Startzustand. Der Suchknopf zeigt keine Trefferzahl; „ca. N“ nur, wenn die Quelle die Zahl exakt belegt.
+- Ein Filtertext schränkt nur die sichtbaren Filterelemente ein; er sucht nicht und ändert keine Auswahl.
+- **Lokale Filter:** nur mit Fotos/Video; KI-Markierung `Alle` / `KI-markiert` / `Ohne KI-Markierung`. „Ohne KI-Markierung“ heißt nur, dass kein Marker vorliegt, nicht nachgewiesene Natürlichkeit. Keine Filter ohne belastbare Daten (z. B. Studio, FaceApp, Business), keine URL-Heuristik.
+- **Ergebnisse:** Entdecken öffnet nach Seite 1; weitere Quellseiten laden im Hintergrund mit Fortschritt „Seite x von y“, ohne die Reihenfolge bereits gezeigter Karten zu ändern. Abbruch behält geladene Seiten als erkennbares Teilresultat.
+- **Vollständigkeit:** Radius nie automatisch aufweiten. Fehlende Radiusbestätigung, widersprüchliche Pagination oder ausbleibender Fortschritt ergeben ein erkennbares Teilresultat. Unbekannte Quellstruktur ist kein Nulltreffer, sondern der Hinweis „Die Quelle hat sich geändert“. Fehler oder Abbruch ohne Teilresultat sind kein Sucherfolg und erhalten die bisherige Ergebnismenge.
+- **Meine Suchen:** eine Liste gespeicherter Suchen: speichern, umbenennen, bearbeiten, löschen, mit einem Tipp ausführen. Umbenennen erhält Ergebnisbasis und Neuigkeiten; inhaltliche Änderung setzt die Basis zurück. Nicht mehr unterstützte Definitionen werden gekennzeichnet, nicht ausgeführt und nie stillschweigend geändert.
+- **Ergebnisbasis:** Der erste vollständige, radiusbestätigte Lauf bildet die Basis ohne künstliche Neu-Treffer. Nur spätere vollständige bestätigte Läufe ändern die Mitgliedschaft; Teilresultate lösen keine Entfernungen aus. Ergebnisse offline und paginiert, ohne festes Trefferlimit.
 
-## §2 Suche und Filter
+## §3 Entdecken und Bewertung
 
-### Parameter und Top 5
+- Swipe, Raster und Karte sind drei Ansichten **derselben** Ergebnismenge mit gemeinsamer Sichtbarkeit und Bewertung. Moduswechsel sucht nicht neu und erhält die Position. Ohne ausgeführte Suche zeigt Entdecken einen erkennbar lokalen Startbestand.
+- Schnellwahl `Alle` / `Jetzt` / `Heute` im Entdecken-Kopf führt unmittelbar eine Suche mit den aktuellen Filtern aus.
+- **Bewertung:** genau ein Wert je Person: unbewertet, `Nein`, `Gefällt` oder `Favorit`. Favorit ist die Stufe über Gefällt: eine Person oder Anzeige, die besonders zusagt.
+- Swipe links = `Nein`, rechts = `Gefällt`, Favorit per eigener Aktion; Raster bietet dieselben Aktionen ohne Profilöffnung.
+- **Überspringen** bewertet nicht: Das Profil bleibt unbewertet und erscheint bei der nächsten Suche wieder.
+- Rückgängig stellt die letzte Swipe-Entscheidung einschließlich vorheriger Bewertung und Deckposition wieder her. „Bewertung zurücknehmen“ (zurück auf unbewertet) im Profil.
+- **Sichtbarkeit:** genau eine Auswahl im Entdecken-Kopf: `Unbewertete` · `Gefällt/Favorit` · `Alle`. Sie wird gespeichert und gilt für Swipe, Raster und Karte. `Nein`-Profile sind im Entdecken immer ausgeblendet.
 
-- Suchparameter: Ort, Rubrik, Radius 5/10/20/30/50/70/100 km, Alters-/Größenbereich, Treffpunkt, Kategorien, Merkmale, Services; Werte gemäß belegtem Quellkatalog. Kein nutzerseitiges Seitenlimit.
-- Alle/Jetzt/Heute werden kanonisch abgebildet. Nur die Schnellwahl im Entdecken-Header führt in allen drei Modi unmittelbar eine Suche aus. Bei aktivem Run verwendet sie dessen ausgeführte Query; ohne aktiven Run den aktuellen Entwurf.
-- Top 5: tatsächlich abgeschlossene Suchläufe zählen, pro Lauf dedupliziert und stabil sortiert; Rubrik zählt mit. Vorschau und bloße Auswahl zählen nicht, definierte Standardwerte ausgenommen.
+## §4 Profil
 
-### Aktive Suche, Vorschau und Vollständigkeit
+- Ein gemeinsames Profil für Entdecken und alle anderen Einstiege: Hero mit Galerie, darunter vier Blöcke:
+  1. **Über das Profil:** Name, Alter, Ort, belegte Verfügbarkeit/Status, Öffnungszeiten, Merkmale, Beschreibung, Dienste, Kontakte, verknüpfte Anzeigen.
+  2. **Meine Notiz und Begegnungen** (§10).
+  3. **Preise** (§10).
+  4. **Verlauf:** Zeitleiste „Was hat sich geändert“ aus realen Übergängen.
+- Vorhandene Angaben bleiben erreichbar, fehlende werden weggelassen statt als Leertext wiederholt. Quellgruppen bleiben mit ihren Werten zusammen.
+- Notizen speichern automatisch; die letzte Eingabe gewinnt.
+- Galerie in Quellreihenfolge; lokal archivierte Medien zuerst, sonst online, bei Fehler Platzhalter mit Wiederholen. Anzeige verändert keine Daten.
+- Telefon/WhatsApp nur bei gültiger, dem Profil zugeordneter Nummer. Ort nur aus Stadt/PLZ der aktuellen Anzeige; versteckte Ortsrohwerte sind keine sichtbare Angabe.
+- Ein Hinweis „Mögliche gleiche Person“ erscheint nur bei konkreter Evidenz (§5).
 
-- Aktiven Suchlauf und Filterentwurf trennen. Der Filtertext schränkt ausschließlich die sichtbaren Filterelemente ein; Gruppenbezeichnungen öffnen passende Gruppen, Wertbezeichnungen zeigen nur passende Optionen. Ausgeblendete Auswahlen bleiben unverändert; der Filtertext führt weder eine Suche aus noch ändert er gespeicherte Definitionen.
-- Vorschau ist abbrechbar und leichtgewichtig, lädt nur Seite 1 (mit geprüftem API-Fallback) und speichert weder Suchläufe noch Inserate, Beobachtungen oder Medien.
-- Reguläre Suche und gespeicherte Suchläufe laden alle nachweislich verfügbaren Quellseiten innerhalb des gewählten Radius. Widersprüchliche, fehlende oder unvollständige Pagination, fehlender Fortschritt und erreichte interne Schutzgrenzen bleiben als Teilresultat erkennbar.
-- „Aktuelle Suche als Standard speichern“ speichert ausschließlich den explizit gerenderten gültigen Entwurf einschließlich lokaler Filter dauerhaft. App-Start und Reset verwenden den letzten erfolgreich gespeicherten Standard; ohne Standard gelten die bisherigen Ausgangswerte. Keine automatische Suche, keine Änderung einer gespeicherten Suchdefinition, Mitgliedschaft oder Quittierung. Fehler beim Speichern lassen den bisherigen Standard erhalten.
-- Quellzahl und lokal sichtbare Treffer unterscheiden. Der Suchbutton kennzeichnet die aktuelle Quellvorschau, alternativ den zuletzt lokal sichtbaren Count nur bei übereinstimmendem Entwurf oder den unbekannten Wert. Ein abweichender letzter Lauf bleibt separat zugänglich. Vorschau-Count nur bei bestätigtem Radius und belastbarer Quellzahl (mindestens die Zahl erkannter Karten) zeigen; andernfalls **unbekannt**, nicht null – auch bei unbestätigtem 404.
-- Erfolgreiche Suche öffnet Entdecken. Fehler oder Abbruch erhalten den letzten aktiven Lauf.
-- Radius niemals automatisch aufweiten; unbekannte Quellstruktur ist kein Nulltreffer.
-- Explizite Radiusabweichung auf Seite 1 ist ein Fehler. Tritt sie später auf, können bestätigte Karten als Teilresultat bleiben.
-- Fehlende Radiusbestätigung ist ebenfalls ein Teilresultat. Teilresultate sind keine bestätigte Entfernung oder vollständige Ergebnismenge.
-- Erster HTTP-404-Sonderfall ist leer, aber nicht radiusbestätigt; kein bestätigter Nulltreffer für Deltas.
-- Reguläre Teilresultate dürfen gespeichert werden; Abbruch und Fehler ohne gültiges Teilresultat sind **kein** Sucherfolg.
+## §5 Personen und Zusammenführen
 
-### Lokale Filter
+- Eine Person kann mehrere Quellprofile und Anzeigen besitzen. Bewertung und Notiz gehören der **Person**; Quellbeobachtungen bleiben davon getrennt. Historie zeigt nur echte Änderungen.
+- Kandidaten für dieselbe Person entstehen nur aus Evidenz (Telefonnummer, Quellprofil-ID, Bildähnlichkeit). Kein automatisches Zusammenführen, kein freies manuelles Trennen.
+- Zusammenführen nur nach ausdrücklicher Bestätigung mit sichtbaren Folgen. Bei abweichender Bewertung oder Notiz wählt der Nutzer im Dialog, was bleibt; Notizen lassen sich zusammenfügen.
+- Das letzte Zusammenführen lässt sich rückgängig machen, solange die Zielperson danach nicht geändert wurde; sonst erscheint eine klare Meldung.
 
-- Unterstützt: nur Fotos/Video, Likes/Dislikes ausblenden sowie ALL/AI/NATURAL **nur** auf vorhandenen Markern. AI bedeutet „KI-markiert“, die bestehende Definition NATURAL bedeutet „Ohne KI-Markierung“, nicht nachgewiesene Natürlichkeit. Ohne Marker bleibt die tatsächliche Bildherkunft unbekannt; gespeicherte Definitionen und Sichtbarkeitsregeln bleiben unverändert.
-- STUDIO/FACEAPP/Business sind ohne belastbare Daten nicht unterstützt; keine URL-Heuristik.
-- Normale und gespeicherte Suchdefinitionen verwenden dieselben lokalen Sichtbarkeitsregeln. Unter Einstellungen → Suche liegen zwei zusätzliche, unabhängig persistierte globale Ausblendungen für Likes und Dislikes. Sie wirken als logisches ODER mit den jeweiligen Ausblendungen des ausgeführten Entdecken-Runs auf Swipe, Grid und Karte, ohne Quelllauf; beide aktiv lassen nur unbewertete Treffer zu. Ausschalten hebt keine lokale Ausblendung auf. Standard beider globaler Optionen ist aus, damit vorhandene Suchstandards und Definitionen unverändert wirken. Der neutrale lokale Startbestand bleibt unbewertet. Gespeicherte Personen, Favoriten, gespeicherte Suchdefinitionen und deren eigenständige Ergebnis-/Delta-Verträge bleiben unverändert.
-- Replay-Likes ist eine zusätzliche Swipe-Traversierungsregel und kann keinen aus der Mitgliedschaft ausgeblendeten Treffer zurückholen. Undo, Reset und Replay ändern die globale Einstellung nicht.
+## §6 Gespeichert und Neuigkeiten
 
-## §3 Entdecken und Entscheidungen
+- Listen `Favoriten`, `Gefällt`, `Nein` mit Anzahl, Sortierung nach Datum oder Name; Bewertung direkt änderbar.
+- **Neu & geändert** zeigt alles seit der letzten ausdrücklichen Quittierung, bei Erstnutzung die letzten 7 Tage; je gespeicherter Suche und für die Favoriten. Öffnen, Blättern oder Rückkehr quittieren nichts.
+- **Statusprüfung** einzeln oder für eine Auswahl mit Fortschritt, Abbruch und Teilfehlern; nur für bewertete Personen. Abbruch behält bestätigte Teilergebnisse.
 
-- Swipe, Grid und Karte sind drei Ansichten **derselben ausgeführten Ergebnismenge** mit gemeinsamen Filtern, Listing-/Personenidentitäten, Präferenzen und Favoriten. Den neutralen, sichtbar lokalen Startbestand nicht mit einem aktiven Lauf vermischen; auch er besitzt eine gemeinsame Mitgliedschaft unabhängig vom Swipe-Fortschritt.
-- Eindeutige Inserate und stabile Reihenfolge; Moduswechsel startet keine neue Suche und erhält die gültige Position.
-- Like/Dislike und Favorit sind unabhängig. Der Swipe-Hero bietet die unabhängige Favoritenaktion, die Präferenz über Rail oder Geste; erst die bestätigte Entscheidung erlaubt Weitergehen. Sichtbare Anordnung und Medienpräsentation bestimmt [DESIGN](../DESIGN.md#5-profile-und-medien).
-- Später bleibt sessionlokal.
-- Undo stellt den vorherigen **vollständigen** Präferenzzustand und den gültigen Deckschritt wieder her; Präsentationswiederherstellung siehe [DESIGN](../DESIGN.md#gesten-und-präsentation).
-- Reset/Replay starten Traversierung neu, ohne persistierte Entscheidungen zu löschen.
-- Standalone-Präferenz, Neutral-Rücksetzung und Favorit erzeugen keine Deck-Visits.
-- Grid erlaubt Like/Dislike ohne Profilöffnung durch horizontale Geste und zugängliche nicht-gestische Aktionen einschließlich Neutral-Rücksetzung. Die bestätigte Präferenz wird gemeinsam projiziert; kein exklusives Grid-Ausblenden. Der letzte gültige Grid-Commit ist innerhalb des aktuellen Grid-Kontexts per erwartungsgeprüftem Undo rückgängig zu machen, ohne Deck-Visit. Bei Writefehler bleibt der fachliche Zustand unverändert; bei Readfehler gilt der bestehende Recovery-Vertrag.
-- Technische Kontext- und Commit-Sicherheit: [ARCHITECTURE](ARCHITECTURE.md#7-operations--und-konsistenzmodell).
-
-## §4 Profile, Medien und Kontakte
-
-- Swipe und Standalone zeigen den gemeinsamen Profilumfang: Identität, Name/Alter/Ort, belegte Verfügbarkeit/Status, Öffnungszeiten, Merkmale, Beschreibung, Dienste, belegte Filterübereinstimmung (Ja/Nein/Unbekannt), Präferenz/Favorit, Medien, Kontakte, Analyse, Notizen, Verlauf, Snapshotvergleich und verknüpfte Anzeigen.
-- Alle tatsächlich vorhandenen Informationen bleiben erreichbar; fehlende optionale Angaben nicht erfinden oder als leere Erklärung wiederholen. Quellgruppen und ihre Werte bleiben zusammen.
-- Der gemeinsame Profilabschnitt zur Filterübereinstimmung verwendet ausschließlich den beim Öffnen gültigen ausgeführten Run oder den zugehörigen gültigen gespeicherten Ergebnisbestand, niemals den Entwurf oder einen zufällig anderen Run. Ohne gültige Mitgliedschaft und Owner-/Snapshot-Zuordnung keine Match-Anzeige. Belegte passende, nicht passende und unbekannte Werte bleiben unterscheidbar; Alternativen derselben Filtergruppe bilden ein Kriterium, unbekannte Evidenz zählt nicht als Treffer. Eingeschränkte Alters-/Größenbereiche und wirksame lokale Sichtbarkeitsregeln zählen wie die ausgewählten Quellfilter. Der Suchumkreis ist keine belegte Einzelentfernung; ohne solche Evidenz bleibt die Entfernung unbekannt. Kein künstlicher Score.
-- Galerie in Quellreihenfolge. Lokale archivierte Medien zuerst, dann Remote-Fallback; bei Fehler Platzhalter.
-- Reine Anzeige verändert weder Archiv noch Datenbestand. Eingebettete Videos und Darstellungsmodi nach [DESIGN](../DESIGN.md#5-profile-und-medien).
-- Verknüpfte Anzeigen verwenden externe Original-URLs. Telefon und WhatsApp sind unmittelbar nach der Galerie nur bei gültiger, dem sichtbaren Profil zugeordneter Telefonnummer zugänglich. Telefon, WhatsApp und Originalprofil nur durch ausdrückliche Nutzerhandlung; keine automatischen Aktionen.
-- Der Detailort stammt aus Stadt und gegebenenfalls PLZ des aktiven Listing-Snapshots. Versteckte Orts-Rohwerte bleiben technische Evidenz, keine zusätzliche sichtbare Ortsangabe. Fehlende Angaben nicht durch andere Personen, Inserate oder unbelegte Ortswerte ersetzen.
-- Neu/bekannt, Video und Aktivität nur anhand von Evidenz. Vergleich ausdrücklich auslösen; keine künstlichen Scores oder Datenfelder für Mockups.
-
-## §5 Personen, Identität und Historie
-
-- Eine Person kann mehrere Quellprofile und Inserate besitzen. Präferenz, Favorit und Notiz gehören der **Person**; Quellenbeobachtungen und Nutzerzustand bleiben getrennt.
-- Historie zeigt reale Übergänge; identische Inhalte erzeugen keine künstlichen Änderungen.
-- Identitätskandidaten basieren auf vorhandener Evidenz. Kein automatisches Zusammenführen, kein freier manueller Merge/Split.
-- Explizite Merge-Bestätigung in **beiden** Profilkontexten zeigt die Konsequenzen.
-
-**Merge blockieren:**
-- Fehlende Evidenz oder manuell getrennte Inserate.
-- Widersprüchliche explizite LIKE-/DISLIKE- oder Wiederholungsinteresse-Entscheidungen: vor einem neuen Merge-Versuch ausdrücklich auflösen.
-- Ungespeicherte Notizen betroffener Personen.
-
-**Nach bestätigtem Merge:**
-- Daten und historische Zuordnungen erhalten. Aktuelles Listing möglichst halten, andernfalls in gültigen Kontext mit Hinweis wechseln; kein Undo-Step.
-- Personennotiz bleibt getrennt von Begegnungsnotiz. Notizkonflikte ausdrücklich lösen; keine stillen Überschreibungen oder Umdeutung von Entwürfen.
-
-## §6 Gespeicherte Personen
-
-- Favoriten/Likes/Dislikes mit korrekter Personenzuordnung, Counts und Datum-/Namenssortierung.
-- Watchlist „Neu & geändert“: 36 h, zuerst drei Einträge, ausklappbar und ohne Duplikate.
-- Explizite Einzel-/Batchstatusprüfung zeigt Fortschritt, Abbruch und Teilfehler; sie ist nur bei **weiterhin gültiger gespeicherter LADIES-Mitgliedschaft** zulässig.
-
-| Quellenbeobachtung | Fachlicher Status / Wirkung |
+| Quellbeobachtung | Status |
 | --- | --- |
-| Gültige Suchkarte | Bestätigt `ACTIVE` |
-| Erkannte 200-Detailseite mit erwarteter ID | Bestätigt `ACTIVE` |
-| Direkte 404/410-Antwort auf demselben Profilpfad | Bestätigt `UNAVAILABLE` |
-| Unterstützte Detailseite ohne ID | Kann Inhalte liefern, Status bleibt `UNKNOWN`; explizite Prüfung zählt als Fehler |
-| Falsche ID/Pfad, Prüfseite, Timeout oder Transportfehler | **Kein** Beweis für Inaktivität und kein bestätigter `UNAVAILABLE`-Wechsel |
+| Gültige Suchkarte oder erkannte Detailseite mit erwarteter ID | `ACTIVE` |
+| 404/410 auf demselben Profilpfad | `UNAVAILABLE` |
+| Detailseite ohne ID, falsche ID, Prüfseite, Timeout, Transportfehler | unverändert, als unbekannt angezeigt |
 
-- Nur bestätigte Quellenbeobachtungen ändern Status; Statuszeit ist die letzte bestätigte Quellenbeobachtung. Profil und gespeicherte Personen zeigen nicht belegte Statuswerte (auch historische INACTIVE/REMOVED) als unbekannt statt als bestätigte Nichtverfügbarkeit.
-- Status-only ändert weder Inhalts-/Personenreihenfolge noch archivierte Medien.
-- Abbruch erhält bereits bestätigte Teilresultate.
+- Nur bestätigte Beobachtungen ändern den Status; Statuszeit ist die letzte Bestätigung. Statusprüfung ändert weder Reihenfolge noch Medien.
 
-## §7 Gespeicherte Suchen
+## §7 Hintergrundprüfung
 
-### Definition und Bearbeitung
-
-- Definitionen erstellen, bearbeiten, laden, ausführen, umbenennen und löschen; gemeinsamer Filter/Editor.
-- Unterstützte lokale Filter bleiben bei Änderung **nur** der Quellenparameter sichtbar und unverändert, sofern nicht ausdrücklich bearbeitet.
-- Umbenennen erhält Ergebnisbasis und Historie; inhaltliche Änderung setzt die Basis zurück.
-- Nicht unterstützte Definitionen sichtbar kennzeichnen. Ausführung und inhaltliche Bearbeitung sind gesperrt, Definition niemals stillschweigend ändern.
-- Vorhandene Ergebnisse öffnen, umbenennen, löschen und ausdrücklich quittieren bleiben möglich.
-
-### Ergebnisbasis und Mitgliedschaft
-
-- Der erste **vollständige, radiusbestätigte** Lauf bildet die Basis ohne künstliche Neu-Treffer.
-- Nur spätere vollständige bestätigte Läufe verändern die Mitgliedschaft. Teilresultate und unbestätigte 404 dürfen keine falschen Entfernungen auslösen.
-- Ergebnisse nach stabiler Inserat-ID, offline und paginiert; kein 1.000-Treffer-Limit.
-
-### Neuigkeiten, Revision und Fehler
-
-- Neuigkeiten werden **nur durch ausdrückliche Quittierung** als gelesen markiert; Öffnen, Reload, Pagination, Rückkehr oder andere Mutationen quittieren nichts.
-- Keine veralteten Deltas, Fehlermeldungen oder Aktionen gegen eine inzwischen geänderte Definition.
-- Version, Definitionsbytes, Commit-, Fehler- und Ack-Grenzen: [ARCHITECTURE](ARCHITECTURE.md#gespeicherte-suchen).
+- Optional, standardmäßig an: einmal täglich, nur bei unbegrenztem Netz und ausreichendem Akku. Führt die gespeicherten Suchen aus und prüft den Status der Favoriten.
+- Benachrichtigung „N neue Treffer“ bzw. „Favorit X wieder aktiv“; Tipp öffnet „Meine Suchen“ bzw. das Profil. Die Prüfung quittiert nichts.
+- Berechtigung für Benachrichtigungen wird beim Einschalten abgefragt; ohne sie läuft die Prüfung still.
 
 ## §8 Karte
 
-- Kartenmarker ausschließlich für geografisch zuordenbare Listings der gemeinsamen Entdecken-Mitgliedschaft; kein separater DB-weiter Bestand oder Karten-Favoritenfilter. Öffnen eines Kartenprofils oder einer Grid-Kachel startet das exakt ausgewählte Listing im regulären Swipe-Deck; Android-Back erhält den Ursprung einschließlich gültigem Scrollanker bzw. Kamera und Auswahl. Standalone-Profile außerhalb Entdecken bleiben unverändert.
-- Standortinformationen bei regulärer Suche und Profilbeobachtung lokal aufbereiten und mit dem belegten Ort des Listings dauerhaft speichern. Bestehende Daten automatisch bedarfsgesteuert nachpflegen, auch außerhalb der Kartenoberfläche; kein manueller Auflösungsschritt.
-- Bestverfügbare belegte Genauigkeit verwenden: konkrete Position nur mit zulässiger, ausdrücklicher Quellenbasis; derzeit ausschließlich ungefähre deutsche PLZ-/Ortsbereiche oder Stadtbereiche. Keine versteckten Adressen, kein GPS/Gerätestandort, keine Ersatzkoordinaten. Keine Profilinformationen an externe Geocoder.
-- Nur verlässlich zuordenbare Orte kartieren; widersprüchliche oder mehrdeutige Ortsbelege nicht als genaue Lage darstellen. Vorhandene gültige Koordinaten und Herkunft erhalten. Nicht zuordenbare Profile bleiben ohne Marker; gleich positionierte Profile lassen sich gemeinsam auswählen.
-- Automatische Aufbereitung begrenzt, abbrechbar und ohne Netzwerkzugriff; bereits vorbereitete Ortslagen ohne Abwarten der restlichen Aufbereitung anzeigen. Ausgeführter Run, lokale Standort-/Datenänderungen, Präferenzen, Undo und globale Ausblendungen aktualisieren dieselbe Kartenmitgliedschaft ohne manuellen Reload oder Quelllauf. Bei Kartenstil-/Kachelfehler bleiben die lokal kartierten Profile zugänglich; Kartenkacheln sind cacheabhängig.
-- Cluster zeigen die exakte Anzahl geografisch zugeordneter Listings; Hineinzoomen löst räumlich trennbare Gruppen in kleinere Cluster und einzelne Marker auf. Exakt gleich positionierte Listings bleiben als gezählte Gruppe erkennbar und über eine gemeinsame Auswahl erreichbar; keine künstlich versetzten Koordinaten.
-- Marker sind keine Treffpunkte/Navigationsziele. Ausgeschlossen: manuelle Marker, Routing, Treffpunkte und Offline-Kachelpakete.
+- Die Karte zeigt die aktuelle Entdecken-Ergebnismenge als **Ortsgruppen** mit Anzahl. Hineinzoomen trennt Gruppen; gleich liegende Anzeigen bleiben eine gezählte Gruppe, ohne künstlich versetzte Koordinaten.
+- Mit Standortfreigabe: eigener Standort, „Auf meinen Standort zentrieren“ und eine aufziehbare Liste „Nächste zuerst“ (Ort, Luftlinie, Anzahl). Ohne Freigabe funktioniert die Karte ohne Entfernungen, Liste nach Anzahl.
+- Tipp auf eine Gruppe zeigt deren Profile; Öffnen startet das gewählte Profil im Swipe-Deck, Zurück kehrt zur Karte zurück.
+- Profilorte nur aus belegtem PLZ-/Stadtbereich, ausdrücklich ungefähr. Keine versteckten Adressen, keine externen Geocoder, keine Ersatzkoordinaten. Nicht zuordenbare Profile bleiben ohne Gruppe.
+- Gruppen und Liste sind Orientierung, keine Treffpunkte: keine Navigation, kein Routing, keine manuellen Marker, keine Offline-Kachelpakete. Bei Kachelfehler bleiben Gruppen und Liste nutzbar.
 
-## §9 Einstellungen und lokale Diagnose
+## §9 Einstellungen und Diagnose
 
-- Einstellungen: Suche (globale Ergebnissichtbarkeit), Entdecken (Replay-Likes) und Diagnose und Fehlerbehebung (DB-/Core-Status, Logging, HTTP-Aufzeichnung, Status-/Exportfunktionen) als eigenständige Untermenüs. Keine Telemetrie.
-- INFO und optional DEBUG, **kein TRACE**. Reale Operations-/Netzwerk-/Verarbeitungszeiten, sichtbare Fehler und TXT-Export.
-- HTTP-Aufzeichnung ausschließlich bewusst: **Aus** (Standard nach jedem Neustart), Metadaten oder zusätzlich geeignete Textantworten.
-- Eine begrenzte Sitzung bleibt erhalten; Löschen entfernt sie und schaltet Aufnahme aus. HAR 1.2 ist speicher-/teilbar mit realen Werten und erkennbaren Auslassungen/Fehlern, ohne erfundene Einzelzeiten.
-- Keine Medienbodies, zusätzlichen Requests, Replay, Mitschnitt fremder Apps, Proxy oder MapLibre-Kacheln.
-- Vertrauliche Header und Parameter maskieren. Übrige Inhalte können personenbezogen sein: nur bewusster Export, keine automatische Weitergabe.
-- Technische Grenzen: [ARCHITECTURE](ARCHITECTURE.md#8-diagnoseinfrastruktur).
+- Eine flache Seite mit den Gruppen `Anzeige` · `Hintergrundprüfung` · `Speicher` · `Über und Lizenzen`.
+- **Speicher:** Verbrauch von Datenbank, Bildern und Videos; Aufräumen „Bilder von Nein-Profilen entfernen“ und „Bilder von Anzeigen, die über 90 Tage nicht gesehen wurden, entfernen“ mit Ergebnis „x MB frei“. Favoriten und Gefällt werden nie aufgeräumt.
+- **Über und Lizenzen:** Version und Lizenzhinweise aus [NOTICE](../NOTICE).
+- **Fehler** erscheinen verständlich (offline, Zeitüberschreitung, Quelle geändert, Speicher, unbekannt) mit aufklappbaren Details.
+- **Diagnose** nur im Debug-Build oder nach siebenmaligem Tippen auf die Version: Log INFO, optional DEBUG, kein TRACE, TXT-Export; HTTP-Aufzeichnung `Aus` (Standard nach jedem Neustart), `Metadaten` oder zusätzlich Textantworten; begrenzte Sitzung, Löschen schaltet ab; HAR-1.2-Export nur bewusst, vertrauliche Header/Parameter maskiert. Keine Medienbodies, kein Replay, kein Proxy, keine Kartenkacheln.
 
 ## §10 Weitere Produktgrenzen
 
-### Persönliche Begegnungen und Preise
-
-- Begegnungen gehören einer Person; ein optionales Inserat muss ihr zugeordnet sein. Zeitpunkt, optionale Dauer, Grund-/Gesamtpreis, Gesamt-/Sympathiebewertung (1–5), Begegnungsnotiz und einfache persönliche Leistungszeilen können bewusst erfasst, korrigiert und gelöscht werden. Personennotiz, Präferenz, Favorit, Quellinformationen und Begegnungsdaten bleiben unabhängig.
-- Angebotspreise werden ausschließlich manuell als datierte Preislisten in EUR erfasst. Eine neue Liste erhält die frühere Liste; Korrekturen und bestätigtes Löschen sind möglich. Die neueste erfasste Liste ist kein Nachweis aktueller Gültigkeit. Tatsächlich bezahlte Beträge werden ausschließlich aus Begegnungen abgeleitet und getrennt bezeichnet.
-- Fehlende Angaben bleiben unbekannt und werden im Profil ohne pauschale Leertexte weggelassen; keine erfundenen Beträge, Bewertungen oder automatische Übernahme zwischen Begegnung, Preisliste und Quelle. Keine Pflicht, alle vorhandenen Schemafelder zu verwenden.
-- Begegnungen und Preislisten sind im gemeinsamen Profil bedarfsorientiert zugänglich; keine zusätzliche Root-Navigation oder zweite Profilimplementierung. Alle persönlichen Daten bleiben lokal, ohne neuen Netzwerkzugriff.
-
-### Nicht vorgesehene Erweiterungen
-
-Globale Statistik, globaler Verlauf, eigenständiger Medienbrowser und weitere Karten-/Geocoding-Funktionen sind nicht Teil des bestätigten Umfangs. Bestehende Medienarchivierung und Quellhistorie bleiben unverändert; Kartenfunktionen gemäß dem Abschnitt [Karte](#8-karte). Neue Erweiterungen erst bei konkretem Bedarf und ausdrücklichem Auftrag; keine Legacy-Parität um ihrer selbst willen.
-
-## §11 Bestehende Regressionsreferenzen
-
-P-/X-IDs bleiben für laufende Arbeiten auffindbar, keine neue Nummerierungspflicht. Maßgeblich sind aktuelle Abschnitte statt historische Legacy-Pfade. [Historische Matrix](https://github.com/Justify87/ladies-explorer-android/blob/5ee73da667ccbc11e0b8e26d97566f155d447b5e/docs/M05-PARITY.md).
-
-| IDs | Zuständiger Vertrag |
-| --- | --- |
-| P01 P02 P03 P07 P15 P19 P21 P24 P27 P28 P34 P40 P46 P47 P48 P50 | [DESIGN](../DESIGN.md): Shell, Navigation, Profile, Grid, Gesten, Accessibility |
-| P05 P06 P08 P09 P10 P11 P12 P13 P14 | [Suche und Filter](#2-suche-und-filter) |
-| P20 P22 P25 P26 P49 | [Entdecken und Entscheidungen](#3-entdecken-und-entscheidungen); P49 auch DESIGN |
-| P16 P17 P18 P29 P32 P45 | [Profile, Medien und Kontakte](#4-profile-medien-und-kontakte); Identität/Historie unten |
-| P30 P31 | [Personen, Identität und Historie](#5-personen-identität-und-historie) |
-| P33 P35 P36 | [Gespeicherte Personen](#6-gespeicherte-personen) |
-| P37 P38 P39 | [Gespeicherte Suchen](#7-gespeicherte-suchen) |
-| P04 | [Karte](#8-karte) |
-| P23 P42 P43 P44 P51 | [ARCHITECTURE](ARCHITECTURE.md): Prefetch, Netzwerk, Medien, ARC, Operationsmodell |
-| P41 | [Prüfung/CI](../README.md#prüfung--ci), [Geräte-Merge-Regel](WORKFLOWS.md#1-pr--und-branch-lebenszyklus) |
-| X01 X04 | [Produktziel und Grenzen](#1-produktziel-und-grenzen) |
-| X02 X03 X06 X07 X08 | [Weitere Produktgrenzen](#10-weitere-produktgrenzen), [Produktziel und Grenzen](#1-produktziel-und-grenzen); keine Nutzerdatenmigration |
-| X05 | [Personen, Identität und Historie](#5-personen-identität-und-historie) |
-| X09 | [Profile, Medien und Kontakte](#4-profile-medien-und-kontakte) |
-| X10 | [Suche und Filter](#2-suche-und-filter) |
-| X11 | [DESIGN](../DESIGN.md) |
+- **Begegnungen** gehören einer Person (optional einer ihrer Anzeigen): Zeitpunkt, optionale Dauer, Preis, Bewertung 1–5, Notiz und persönliche Leistungszeilen; anlegen, korrigieren, löschen.
+- **Preise** nur manuell als datierte Preislisten in EUR; neue Liste erhält die frühere, die neueste ist kein Nachweis aktueller Gültigkeit. Bezahlte Beträge nur aus Begegnungen, getrennt bezeichnet. Keine automatische Übernahme zwischen Begegnung, Preisliste und Quelle ([D-10](DECISIONS.md)).
+- **Nicht vorgesehen:** App-Sperre, Durchschnittspreise je Ortsgruppe, globale Statistik, globaler Verlauf, eigenständiger Medienbrowser. Neue Erweiterungen nur bei konkretem Bedarf und ausdrücklichem Auftrag ([D-11](DECISIONS.md)).
