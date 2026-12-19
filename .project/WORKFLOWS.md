@@ -44,7 +44,4 @@ Keine. Es gibt keinen Release-Workflow und keine automatische APK-Verteilung; be
 
 ## 5. Work Orders und unabhängige Prüfung
 
-- Ein Work Order je Umsetzungseinheit mit einem zusammenhängenden Abnahmeabschnitt; unabhängige Ergebnisse auf getrennte Orders aufteilen. Kurz und eigenständig: exakte `pfad:start-ende`-Verweise, relevante Vertrags-§-Ausschnitte, schmale Prüfkommandos; Vorlage: [Work-Order-Skill](../.agents/skills/work-order/SKILL.md).
-- Planung, Umsetzung und Prüfung in getrennten Sitzungen. Jeder Umsetzungsschritt endet in einem Commit `wo-<ID>: <summary>`.
-- Den Zero-History-Review **einmal** auf dem eingefrorenen Kandidaten nach schmaler CI und Löschen von `PLAN.md` ausführen. Er erhält nur Abnahmekriterien, Vertragsausschnitte und `git diff main..HEAD`, nie Umsetzungsverlauf oder Begründungen.
-- Getroffene Entscheidungen als Einzeiler `chose A; rejected B because C` in [DECISIONS](DECISIONS.md).
+Zuschnitt, Sitzungstrennung, `wo-`-Commits, Entscheidungsformat und Single Frozen Review regelt [AGENTS](../AGENTS.md#1-work-order--und-sitzungsregeln-verbindlich) (§1, §4); Vorlage: [Work-Order-Skill](../.agents/skills/work-order/SKILL.md). Im PR-Ablauf liegt der Review zwischen grüner schmaler CI und Ready (§1).

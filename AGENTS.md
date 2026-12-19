@@ -50,10 +50,10 @@ Lokales Android-Hobbyprojekt (Kotlin/Compose-App, Rust-Core über UniFFI). Verbi
 - **Soll-Treue:** Abweichungen vom Soll sind keine stillschweigenden Produktentscheidungen. Verstöße ursächlich beheben, nicht durch Doku legitimieren. Verbindliche Grenzen und Schutzprüfungen nur mit ausdrücklicher Freigabe ändern; Richtwerte und Implementierungsdetails innerhalb der Grenzen autonom anpassen. Änderungen am Soll gemeinsam mit allen betroffenen Verträgen prüfen.
 - **Vertragsinhalt:** Offene Aufgaben stehen nur in ROADMAP; Historie, Prüf- und Abschlussbelege gehören in Git und PRs ([WORKFLOWS §1](.project/WORKFLOWS.md#1-pr--und-branch-lebenszyklus)). Verträge enthalten keine Aufgabenstände und keine Chronik.
 - **Gestaltung:** KISS, YAGNI, nur gegenwärtigen Bedarf; vorhandene Lösungen nutzen und vereinfachen. Abgelöstes sauber entfernen (keine Shims, Archive, toten Fallbacks oder dauerhaften Parallelpfade). Nie Assertions abschwächen, Timeouts verlängern oder Pins ändern, um Fehler zu verbergen.
-- **Daten und Tests:** Keine privaten Profile, Bilder, DBs oder HARs in Git; keine realen Pfade, Tokens oder Geheimnisse in Commits, Logs oder PRs. Synthetische Fixtures; keine realen Quellzugriffe in Tests. Keine Browser-Testautomatisierung oder Ersatz-Testserver ([D-08](.project/DECISIONS.md)).
+- **Daten und Tests:** Keine privaten Profile, Bilder, DBs oder HARs in Git; keine realen Pfade, Tokens oder Geheimnisse in Commits, Logs oder PRs. Synthetische Fixtures; keine realen Quellzugriffe in Tests. Keine Browser-Testautomatisierung ([D-08](.project/DECISIONS.md)) und keine Ersatz-Testserver.
 - **Grenzen der Autonomie:** kein impliziter Merge nach `main`, keine Veröffentlichung, keine Änderung von Repo-Einstellungen. Unabhängige Änderungen getrennt halten.
 - **Single Frozen Review:** Jede wesentliche Änderung erhält **einen** Zero-History-`reviewer`-Lauf auf dem eingefrorenen Kandidaten (`git diff main..HEAD`), nach grüner schmaler CI und Löschen des abgeschlossenen `PLAN.md`. Erneuter Review nur bei Codeänderung danach.
-- **Abschluss:** PR bleibt Draft bis fertig; nur der neueste Ready-Lauf auf exakt dem Kandidaten zählt. Merge nur mit ausdrücklicher Freigabe ([WORKFLOWS §3](.project/WORKFLOWS.md#3-merge-gate)).
+- **Abschluss:** PR-Lebenszyklus, gültiger CI-Beleg und Merge-Freigabe stehen ausschließlich in [WORKFLOWS §1](.project/WORKFLOWS.md#1-pr--und-branch-lebenszyklus) und [§3](.project/WORKFLOWS.md#3-merge-gate).
 
 ## 5. Bereinigung und Schreibregeln
 
