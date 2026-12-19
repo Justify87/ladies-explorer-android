@@ -118,7 +118,11 @@ internal fun SavedSearchOverview(
                     TextButton(onClick = { controller.showDialog(SavedDialogKind.Rename, saved) }, enabled = actions) { Text("Umbenennen") }
                     TextButton(onClick = { controller.showDialog(SavedDialogKind.Delete, saved) }, enabled = actions,
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Löschen") }
-                    if (saved.unreadNewResults) TextButton(onClick = { controller.acknowledge(saved.searchId, saved.revision, fromResults = false) }, enabled = actions) { Text("Als gelesen markieren") }
+                    if (saved.unreadNewResults) TextButton(
+                        onClick = { controller.acknowledge(saved.searchId, saved.revision, fromResults = false) },
+                        enabled = actions,
+                        modifier = Modifier.heightIn(min = ShellMetrics.touch),
+                    ) { Text("Gelesen") }
                 }
             }
         }
@@ -169,8 +173,11 @@ internal fun SavedSearchResultsScreen(
                 Text("${result.cards.size} geladen · aktuelle lokale Profildaten", style = MaterialTheme.typography.bodySmall)
                 info?.lastError?.let { Text("Letzte Prüfung fehlgeschlagen: $it", color = MaterialTheme.colorScheme.error) }
                 TextButton(onClick = { onRetry() }, enabled = enabled && !state.busy) { Text("Aktualisieren") }
-                if (info?.unreadNewResults == true && result.revision != null) TextButton(onClick = { onAcknowledge(result.id, result.revision) },
-                    enabled = enabled && !state.busy) { Text("Als gelesen markieren") }
+                if (info?.unreadNewResults == true && result.revision != null) TextButton(
+                    onClick = { onAcknowledge(result.id, result.revision) },
+                    enabled = enabled && !state.busy,
+                    modifier = Modifier.heightIn(min = ShellMetrics.touch),
+                ) { Text("Gelesen") }
             }
         }
         state.error?.let { error ->

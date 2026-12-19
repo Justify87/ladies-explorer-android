@@ -373,12 +373,24 @@ pub(crate) fn list(core: &LadiesCore) -> Result<Vec<SavedSearchInfo>, CoreError>
     list_using(&db)
 }
 
+const UNREAD_NEWS_SQL: &str = "unread_new_results = 1 AND (
+    new_results_at IS NULL
+    OR (acknowledged_at IS NOT NULL
+        AND CAST(round(unixepoch(new_results_at,'subsec')*1000) AS INTEGER)
+            > CAST(round(unixepoch(acknowledged_at,'subsec')*1000) AS INTEGER))
+    OR (acknowledged_at IS NULL
+        AND CAST(round(unixepoch(new_results_at,'subsec')*1000) AS INTEGER)
+            > CAST(round(unixepoch('now','subsec')*1000) AS INTEGER) - 604800000)
+)";
+
 fn list_using(db: &rusqlite::Connection) -> Result<Vec<SavedSearchInfo>, CoreError> {
     let revision = revision(db)?;
-    let mut query = db.prepare(
-        "SELECT saved_search_id,name,filters_json,last_run_at,last_error,unread_new_results,last_delta_json
-         FROM saved_searches ORDER BY updated_at DESC,saved_search_id DESC",
-    )?;
+    let mut query = db.prepare(&format!(
+        "SELECT saved_search_id,name,filters_json,last_run_at,last_error,
+                CASE WHEN {UNREAD_NEWS_SQL} THEN 1 ELSE 0 END,
+                last_delta_json
+         FROM saved_searches ORDER BY updated_at DESC,saved_search_id DESC"
+    ))?;
     let rows = query.query_map([], |r| {
         Ok((
             r.get::<_, String>(0)?,
@@ -587,7 +599,12 @@ pub(crate) fn delete(core: &LadiesCore, id: String) -> Result<(), CoreError> {
 pub(crate) fn acknowledge_revision(core: &LadiesCore, id: String) -> Result<bool, CoreError> {
     let db = core.connection()?;
     Ok(db.execute(
-        "UPDATE saved_searches SET unread_new_results=0 WHERE saved_search_id=?1 AND unread_new_results=1",
+        &format!(
+            "UPDATE saved_searches
+             SET unread_new_results=0,
+                 acknowledged_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+             WHERE saved_search_id=?1 AND {UNREAD_NEWS_SQL}"
+        ),
         [id],
     )? == 1)
 }
@@ -622,12 +639,17 @@ pub(crate) fn persist_results_in(
         control.check()?;
     }
     let tx = db.transaction()?;
-    let (existing, current_definition, current_version): (Option<String>, String, i64) = tx
+    let (existing, current_definition, current_version, acknowledged_at): (
+        Option<String>,
+        String,
+        i64,
+        Option<String>,
+    ) = tx
         .query_row(
-            "SELECT last_run_at, filters_json, definition_version
+            "SELECT last_run_at, filters_json, definition_version, acknowledged_at
              FROM saved_searches WHERE saved_search_id=?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?
         .ok_or_else(|| CoreError::InvalidInput("Saved search was deleted".into()))?;
@@ -684,6 +706,35 @@ pub(crate) fn persist_results_in(
         .map(|card| card.advert_id.clone())
         .collect();
     let removed = previous_keys.difference(&current_keys).count();
+    let next_new_results_at: Option<String> = if newly_seen > 0 {
+        let (now_ms, now_iso): (i64, String) = tx.query_row(
+            "SELECT CAST(round(unixepoch('now','subsec')*1000) AS INTEGER),
+                    strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let ack_ms: Option<i64> = acknowledged_at
+            .as_deref()
+            .map(|ts| {
+                tx.query_row(
+                    "SELECT CAST(round(unixepoch(?1,'subsec')*1000) AS INTEGER)",
+                    [ts],
+                    |r| r.get(0),
+                )
+            })
+            .transpose()?;
+        if let Some(ack) = ack_ms.filter(|&ack| now_ms <= ack) {
+            Some(tx.query_row(
+                "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', (?1 + 1) / 1000.0, 'unixepoch')",
+                [ack],
+                |r| r.get(0),
+            )?)
+        } else {
+            Some(now_iso)
+        }
+    } else {
+        None
+    };
     tx.execute(
         "UPDATE saved_searches SET
          last_run_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
@@ -692,9 +743,14 @@ pub(crate) fn persist_results_in(
          last_error=NULL,
          last_delta_json=?2,
          unread_new_results=CASE WHEN ?3>0 THEN 1 ELSE unread_new_results END,
-         new_results_at=CASE WHEN ?3>0 THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE new_results_at END
+         new_results_at=CASE WHEN ?3>0 THEN ?4 ELSE new_results_at END
          WHERE saved_search_id=?1",
-        params![id,json!({"new":newly_seen,"removed":removed,"current":result.profiles.len(),"initial":existing.is_none()}).to_string(),newly_seen],
+        params![
+            id,
+            json!({"new":newly_seen,"removed":removed,"current":result.profiles.len(),"initial":existing.is_none()}).to_string(),
+            newly_seen,
+            next_new_results_at
+        ],
     )?;
     if let Some(control) = control {
         control.check()?;
@@ -1470,8 +1526,15 @@ mod tests {
     fn only_complete_radius_verified_search_replaces_saved_baseline() {
         let core = LadiesCore::new(":memory:".into()).unwrap();
         let id = save(&core, "Leipzig".into(), SearchRequest::for_test()).unwrap();
-        {
+        let recent_new_at: String = {
             let db = core.connection().unwrap();
+            let recent_new_at: String = db
+                .query_row(
+                    "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day')",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
             db.execute(
                 "INSERT INTO saved_search_results(saved_search_id,result_key,snapshot_json,position,present,visible)
                  VALUES (?1,'old','{}',0,1,1)",
@@ -1482,12 +1545,13 @@ mod tests {
                 "UPDATE saved_searches
                  SET last_run_at='2000-01-01',last_attempt_at='2000-01-01',
                      last_delta_json='{\"new\":1,\"removed\":0,\"current\":1,\"initial\":false}',
-                     unread_new_results=1,new_results_at='2000-01-01'
+                     unread_new_results=1,new_results_at=?2
                  WHERE saved_search_id=?1",
-                [&id],
+                params![&id, &recent_new_at],
             )
             .unwrap();
-        }
+            recent_new_at
+        };
         let incomplete_error = "Search incomplete; saved results not updated";
         for (partial, radius_verified) in
             [(true, true), (false, false), (true, false), (false, true)]
@@ -1548,7 +1612,7 @@ mod tests {
                 .unwrap();
             assert_eq!(present, partial || !radius_verified);
             assert_ne!(attempt, "2000-01-01");
-            assert_eq!(new_at, "2000-01-01");
+            assert_eq!(new_at, recent_new_at);
         }
     }
 
@@ -1755,5 +1819,128 @@ mod tests {
         assert!(!list(&core).unwrap()[0].unread_new_results);
         persist_results(&core, &id, &response, &stored_definition, version).unwrap();
         assert!(!list(&core).unwrap()[0].unread_new_results);
+    }
+
+    #[test]
+    fn saved_search_news_use_acknowledgement_and_seven_day_first_use_window() {
+        let core = LadiesCore::new(":memory:".into()).unwrap();
+        let three_days = save(&core, "ThreeDays".into(), SearchRequest::for_test()).unwrap();
+        let eight_days = save(&core, "EightDays".into(), SearchRequest::for_test()).unwrap();
+        {
+            let db = core.connection().unwrap();
+            db.execute(
+                "INSERT INTO saved_search_results(saved_search_id,result_key,snapshot_json,position,present,visible)
+                 VALUES (?1,'old','{}',0,1,1)",
+                [&three_days],
+            )
+            .unwrap();
+            db.execute(
+                "UPDATE saved_searches
+                 SET last_run_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-3 days'),
+                     unread_new_results=1,
+                     new_results_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-3 days')
+                 WHERE saved_search_id=?1",
+                [&three_days],
+            )
+            .unwrap();
+            db.execute(
+                "UPDATE saved_searches
+                 SET last_run_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-8 days'),
+                     unread_new_results=1,
+                     new_results_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-8 days')
+                 WHERE saved_search_id=?1",
+                [&eight_days],
+            )
+            .unwrap();
+        }
+        let find = |id: &str| {
+            list(&core)
+                .unwrap()
+                .into_iter()
+                .find(|s| s.search_id == id)
+                .unwrap()
+        };
+        assert!(find(&three_days).unread_new_results);
+        assert!(!find(&eight_days).unread_new_results);
+        assert!(
+            window(&core, three_days.clone(), 100)
+                .unwrap()
+                .searches
+                .into_iter()
+                .find(|s| s.search_id == three_days)
+                .unwrap()
+                .unread_new_results
+        );
+        core.rename_saved_search(three_days.clone(), "ThreeDaysRenamed".into())
+            .unwrap();
+        assert!(find(&three_days).unread_new_results);
+
+        assert!(acknowledge_revision(&core, three_days.clone()).unwrap());
+        assert!(!acknowledge_revision(&core, three_days.clone()).unwrap());
+        assert!(!find(&three_days).unread_new_results);
+
+        let (stored_definition, version) = definition(&core, &three_days).unwrap();
+        let next = SearchResult {
+            run: SearchResponse {
+                query: SearchRequest::for_test(),
+                local: LocalVisibility::default(),
+                search_run_id: 2,
+                city: "Leipzig".into(),
+                requested_radius_km: 20,
+                server_count: Some(2),
+                total_pages: 1,
+                fetched_pages: 1,
+                partial: false,
+                radius_boundary_stopped: false,
+                radius_verified: true,
+            },
+            profiles: vec![
+                source::SearchCard {
+                    listing_id: 1,
+                    person_id: 1,
+                    advert_id: "old".into(),
+                    name: "Old".into(),
+                    city: "Leipzig".into(),
+                    profile_url: "https://www.ladies.de/old".into(),
+                    thumbnail_url: None,
+                    has_video: false,
+                    has_ai_content: false,
+                },
+                source::SearchCard {
+                    listing_id: 2,
+                    person_id: 2,
+                    advert_id: "fresh".into(),
+                    name: "Fresh".into(),
+                    city: "Leipzig".into(),
+                    profile_url: "https://www.ladies.de/fresh".into(),
+                    thumbnail_url: None,
+                    has_video: false,
+                    has_ai_content: false,
+                },
+            ],
+        };
+        persist_results(&core, &three_days, &next, &stored_definition, version).unwrap();
+        assert!(find(&three_days).unread_new_results);
+
+        let mut edited = core.load_search_definition(three_days.clone()).unwrap();
+        edited.query.radius_km = 30;
+        core.update_search_definition(
+            three_days.clone(),
+            "ThreeDaysRenamed".into(),
+            edited.query,
+            edited.local,
+        )
+        .unwrap();
+        assert!(!find(&three_days).unread_new_results);
+        let cleared_new_at: Option<String> = core
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT new_results_at FROM saved_searches WHERE saved_search_id=?1",
+                [&three_days],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(cleared_new_at, None);
     }
 }

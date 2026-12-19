@@ -342,6 +342,10 @@ class CoreStore(context: Context) {
         engine.savedPeopleWindow(kind, sort, limits.first, limits.second)
     }
 
+    suspend fun acknowledgeFavorites(): Unit = withContext(Dispatchers.IO) {
+        engine.acknowledgeFavorites()
+    }
+
     suspend fun mapOverview(listingIds: List<Long>, runId: Long?): MapOverview = withContext(Dispatchers.IO) {
         recorded("mapOverview") { engine.mapOverview(listingIds, runId) }
     }

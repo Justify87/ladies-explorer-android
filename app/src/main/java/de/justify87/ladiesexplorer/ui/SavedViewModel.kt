@@ -42,6 +42,13 @@ class SavedViewModel(private val c: DiscoveryController) : ViewModel() {
 
     internal fun refreshRenderedSavedPeople() = c.refreshDiscovery()
 
+    internal fun acknowledgeFavorites() {
+        if (!discoveryIdle(_discoverState.value, _searchUiState.value)) return
+        c.mutateDiscovery("Neuigkeiten konnten nicht als gelesen markiert werden", write = {
+            core.acknowledgeFavorites()
+        }, refreshProfileWindow = false)
+    }
+
     internal fun loadMoreSavedPeople(recent: Boolean) {
         val state = _discoverState.value
         val page = (if (recent) state.savedRecent else state.savedPage)

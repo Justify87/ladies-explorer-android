@@ -1,6 +1,7 @@
 package de.justify87.ladiesexplorer.ui
 
 import de.justify87.ladiesexplorer.core.*
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -85,5 +86,50 @@ class SavedPeopleStateTest {
         )
         assertTrue(outcome is DiscoveryMutationOutcome.WriteFailed)
         assertEquals(listOf("targets", "saved search", "map", "feed"), calls)
+    }
+
+    @Test(timeout = 15_000) fun favoritesWatchlistRemainsUnreadOnLoadAndClearsOnlyAfterExplicitAcknowledge() = runBlocking {
+        val search = MutableStateFlow(SearchUiState())
+        val state = MutableStateFlow(DiscoverUiState(savedKind = SavedPersonKind.FAVORITE, savedSort = SavedPersonSort.DATE))
+        val recentRow = row(person = 11L, preference = Preference.FAVORITE)
+            .copy(recent = true, latestChangeAt = "2026-12-16T10:00:00Z")
+        val regularRow = row(person = 22L, preference = Preference.FAVORITE)
+            .copy(recent = false, latestChangeAt = "2026-12-01T10:00:00Z")
+        var currentRecent = listOf(recentRow)
+        var acknowledgements = 0
+        var epoch = 1L
+        val publisher = DiscoveryProjectionPublisher(
+            _searchUiState = search,
+            _discoverState = state,
+            swipeSession = SwipeSession(),
+            currentEpoch = { epoch },
+            onLocalWindow = {},
+            discoveryPage = {
+                DiscoveryProjection(null, emptyList(), DiscoveryPage(emptyList(), null), state.value.visibility)
+            },
+            savedPage = {
+                val recentPage = SavedPersonPage(currentRecent, 2u, currentRecent.size.toUInt(), 123L, false)
+                val regularPage = SavedPersonPage(listOf(regularRow), 2u, 1u, 123L, false)
+                SavedPeopleWindow(regularPage, recentPage)
+            },
+        )
+        assertTrue(publisher.project(epoch))
+        assertEquals(0, acknowledgements)
+        assertEquals(listOf(11L), state.value.savedRecent?.rows?.map { it.personId })
+        assertTrue(publisher.project(++epoch))
+        assertEquals(0, acknowledgements)
+        assertEquals(listOf(11L), state.value.savedRecent?.rows?.map { it.personId })
+
+        val outcome = writeAndProject(
+            write = {
+                acknowledgements++
+                currentRecent = emptyList()
+            },
+            project = { check(publisher.project(++epoch)) },
+        )
+        assertEquals(DiscoveryMutationOutcome.Success, outcome)
+        assertEquals(1, acknowledgements)
+        assertTrue(state.value.savedRecent?.rows?.isEmpty() == true)
+        assertEquals(listOf(22L), state.value.savedPage?.rows?.map { it.personId })
     }
 }

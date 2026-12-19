@@ -342,12 +342,48 @@ struct SavedQuery {
     as_of: i64,
 }
 
+const FAVORITES_ACKNOWLEDGED_KEY: &str = "news:favorites_acknowledged_at";
+const FIRST_USE_NEWS_WINDOW_MS: i64 = 604_800_000;
+
 fn saved_now(db: &rusqlite::Connection) -> Result<i64, CoreError> {
     Ok(db.query_row(
         "SELECT CAST(round(unixepoch('now','subsec')*1000) AS INTEGER)",
         [],
         |row| row.get(0),
     )?)
+}
+
+pub(crate) fn acknowledge_favorites(core: &LadiesCore) -> Result<(), CoreError> {
+    let db = core.connection()?;
+    db.execute(
+        "INSERT INTO app_settings(key,value_json,updated_at)
+         VALUES (?1,json_quote(strftime('%Y-%m-%dT%H:%M:%fZ','now')),strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+         ON CONFLICT(key) DO UPDATE SET
+             value_json=excluded.value_json,
+             updated_at=excluded.updated_at",
+        [FAVORITES_ACKNOWLEDGED_KEY],
+    )?;
+    Ok(())
+}
+
+fn favorites_cutoff_ms(db: &rusqlite::Connection, as_of: i64) -> Result<i64, CoreError> {
+    let raw: Option<String> = db
+        .query_row(
+            "SELECT value_json FROM app_settings WHERE key=?1",
+            [FAVORITES_ACKNOWLEDGED_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(raw) = raw else {
+        return Ok(as_of - FIRST_USE_NEWS_WINDOW_MS);
+    };
+    let timestamp = serde_json::from_str::<String>(&raw).unwrap_or(raw);
+    let ms: Option<i64> = db.query_row(
+        "SELECT CAST(round(unixepoch(?1,'subsec')*1000) AS INTEGER)",
+        [&timestamp],
+        |row| row.get(0),
+    )?;
+    ms.ok_or_else(|| CoreError::Storage("Invalid favorites acknowledgement timestamp".into()))
 }
 
 pub(crate) fn saved_window(
@@ -434,13 +470,14 @@ fn saved_people_in(
         ),
         SavedPersonSort::Name => ("name", "ASC", "SAVED_NAME"),
     };
+    let cutoff = favorites_cutoff_ms(db, as_of)?;
     let section_predicate = section.predicate();
     // Freeze the watchlist boundary across sections of one window; only the latest change counts.
     let eligible = format!(
         "{PERSON_CARDS}, eligible AS (
            SELECT p.*, {key} AS sort_key, e.created_at AS change_at,
                   e.event_type AS change_type,
-                  COALESCE(CAST(round(unixepoch(e.created_at,'subsec')*1000) AS INTEGER) > :as_of - 129600000,0) AS recent
+                  COALESCE(CAST(round(unixepoch(e.created_at,'subsec')*1000) AS INTEGER) > :cutoff,0) AS recent
            FROM projected p LEFT JOIN change_events e ON e.change_event_id=(
                SELECT c.change_event_id FROM change_events c
                WHERE c.person_id=p.person_id
@@ -455,7 +492,7 @@ fn saved_people_in(
     } else {
         db.query_row(
             &format!("{eligible} SELECT COUNT(*) FROM eligible WHERE {section_predicate}"),
-            named_params! { ":as_of": as_of },
+            named_params! { ":as_of": as_of, ":cutoff": cutoff },
             |row| row.get(0),
         )?
     };
@@ -473,6 +510,7 @@ fn saved_people_in(
     ))?;
     let mut rows = query.query(named_params! {
         ":as_of": as_of,
+        ":cutoff": cutoff,
         ":limit": i64::from(limit) + 1,
     })?;
     let mut entries = Vec::new();
@@ -1062,7 +1100,7 @@ mod tests {
         let core = LadiesCore::new(":memory:".into()).unwrap();
         let as_of = 1_800_000_000_000i64;
         let mut ids = Vec::new();
-        for age in [0, 1, 2, 3, 129599, 129600, 129601] {
+        for age in [0, 1, 2, 3, 604_799, 604_800, 604_801] {
             let person = core.create_person(None).unwrap();
             core.set_preference(person, Preference::Favorite).unwrap();
             let db = core.connection().unwrap();
@@ -1115,6 +1153,84 @@ mod tests {
             .collect::<Vec<_>>();
         regular_ids.sort_unstable();
         assert_eq!(regular_ids, ids[5..]);
+    }
+
+    #[test]
+    fn favorites_watchlist_uses_acknowledgement_and_seven_day_first_use_window() {
+        let core = LadiesCore::new(":memory:".into()).unwrap();
+        let three_days = core.create_person(Some("ThreeDays".into())).unwrap();
+        let eight_days = core.create_person(Some("EightDays".into())).unwrap();
+        for person in [three_days, eight_days] {
+            core.set_preference(person, Preference::Favorite).unwrap();
+        }
+        let now_ms = {
+            let db = core.connection().unwrap();
+            let now_ms = saved_now(&db).unwrap();
+            db.execute(
+                "INSERT INTO change_events(person_id,event_type,created_at)
+                 VALUES (?1,'PROFILE_CREATED',datetime(?2,'unixepoch'))",
+                params![three_days, now_ms / 1000 - 3 * 86_400],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO change_events(person_id,event_type,created_at)
+                 VALUES (?1,'PROFILE_CREATED',datetime(?2,'unixepoch'))",
+                params![eight_days, now_ms / 1000 - 8 * 86_400],
+            )
+            .unwrap();
+            now_ms
+        };
+        let initial = core
+            .saved_people_window(SavedPersonKind::Favorite, SavedPersonSort::Date, 50, 50)
+            .unwrap();
+        let initial_recent = initial.recent.unwrap();
+        assert_eq!(
+            initial_recent
+                .rows
+                .iter()
+                .map(|r| r.person_id)
+                .collect::<Vec<_>>(),
+            vec![three_days]
+        );
+        assert_eq!(
+            initial
+                .regular
+                .rows
+                .iter()
+                .map(|r| r.person_id)
+                .collect::<Vec<_>>(),
+            vec![eight_days]
+        );
+
+        core.acknowledge_favorites().unwrap();
+        let after_ack = core
+            .saved_people_window(SavedPersonKind::Favorite, SavedPersonSort::Date, 50, 50)
+            .unwrap();
+        assert!(after_ack.recent.unwrap().rows.is_empty());
+        assert_eq!(after_ack.regular.rows.len(), 2);
+
+        {
+            let db = core.connection().unwrap();
+            db.execute(
+                "INSERT INTO change_events(person_id,event_type,created_at)
+                 VALUES (?1,'NEW_LISTING_FOR_PERSON',strftime('%Y-%m-%dT%H:%M:%fZ','now','+5 seconds'))",
+                [eight_days],
+            )
+            .unwrap();
+            let after_new_change = saved_window_at(
+                &core,
+                &db,
+                SavedPersonKind::Favorite,
+                SavedPersonSort::Date,
+                50,
+                50,
+                now_ms + 10_000,
+            )
+            .unwrap();
+            let recent_rows = after_new_change.recent.unwrap().rows;
+            assert_eq!(recent_rows.len(), 1);
+            assert_eq!(recent_rows[0].person_id, eight_days);
+        }
     }
 
     #[test]

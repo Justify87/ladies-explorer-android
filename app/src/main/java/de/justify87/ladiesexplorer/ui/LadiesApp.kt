@@ -501,6 +501,7 @@ fun LadiesApp(
                         onCheckAll = savedVm::checkAllSavedStatus,
                         onCheckSingle = savedVm::checkSingleSavedStatus,
                         onCancelCheck = savedVm::cancelSavedStatus,
+                        onAcknowledgeFavorites = savedVm::acknowledgeFavorites,
                         modifier = modifier,
                     )
                     RootDestination.Settings -> {

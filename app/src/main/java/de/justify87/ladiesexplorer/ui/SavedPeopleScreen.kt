@@ -44,6 +44,7 @@ internal fun SavedPeopleScreen(
     onCheckAll: () -> Unit,
     onCheckSingle: (SavedPersonRow) -> Unit,
     onCancelCheck: () -> Unit,
+    onAcknowledgeFavorites: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scrollMemory = rememberSaveableStateHolder()
@@ -155,7 +156,20 @@ internal fun SavedPeopleScreen(
                 }
                 if (recent != null && recent.rows.isNotEmpty()) {
                     item(key = "recent-header") {
-                        Text("Neu & geändert", style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("Neu & geändert", style = MaterialTheme.typography.titleMedium)
+                            TextButton(
+                                onClick = onAcknowledgeFavorites,
+                                enabled = enabled,
+                                modifier = Modifier.heightIn(min = ShellMetrics.touch),
+                            ) {
+                                Text("Gelesen")
+                            }
+                        }
                     }
                     items(if (expanded) recent.rows else recent.rows.take(3), key = { it.personId }) { row ->
                         SavedPersonCard(row,

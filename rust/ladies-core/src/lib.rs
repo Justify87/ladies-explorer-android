@@ -533,6 +533,10 @@ impl LadiesCore {
         discovery::saved_window(self, kind, sort, regular_limit, recent_limit)
     }
 
+    pub fn acknowledge_favorites(&self) -> Result<(), CoreError> {
+        discovery::acknowledge_favorites(self)
+    }
+
     pub fn map_overview(
         &self,
         listing_ids: Vec<i64>,

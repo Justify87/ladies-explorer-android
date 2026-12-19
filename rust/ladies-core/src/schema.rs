@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use crate::CoreError;
 
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 const APPLICATION_ID: i32 = 0x4C44_5850; // LDXP: Ladies Explorer Android
 
 pub(crate) const VERSION_1: &str = r#"
@@ -444,6 +444,8 @@ BEGIN
 END;
 "#;
 
+const VERSION_5: &str = "ALTER TABLE saved_searches ADD COLUMN acknowledged_at TEXT;";
+
 fn schema_manifest(db: &Connection) -> Result<Vec<(String, String, String)>, CoreError> {
     let mut query = db.prepare(
         "SELECT type, name, sql FROM sqlite_master
@@ -465,6 +467,9 @@ fn validate_schema(db: &Connection, version: u32) -> Result<(), CoreError> {
     }
     if version >= 4 {
         reference.execute_batch(VERSION_4)?;
+    }
+    if version >= 5 {
+        reference.execute_batch(VERSION_5)?;
     }
     if schema_manifest(db)? != schema_manifest(&reference)? {
         return Err(CoreError::SchemaMismatch(format!(
@@ -530,6 +535,9 @@ pub fn migrate(db: &mut Connection) -> Result<(), CoreError> {
     }
     if version < 4 {
         tx.execute_batch(VERSION_4)?;
+    }
+    if version < 5 {
+        tx.execute_batch(VERSION_5)?;
     }
     tx.pragma_update(None, "user_version", VERSION)?;
     validate_schema(&tx, VERSION)?;
@@ -775,6 +783,50 @@ mod tests {
             )
             .unwrap();
         assert_eq!(inserted, "NONE");
+    }
+
+    #[test]
+    fn version_four_migration_adds_acknowledged_at_to_saved_searches() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(VERSION_1).unwrap();
+        db.execute_batch(VERSION_2).unwrap();
+        db.execute_batch(VERSION_3).unwrap();
+        db.execute_batch(VERSION_4).unwrap();
+        db.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        db.pragma_update(None, "user_version", 4).unwrap();
+        db.execute(
+            "INSERT INTO saved_searches(saved_search_id,name,filters_json,unread_new_results,new_results_at)
+             VALUES ('s1','Leipzig','{}',1,'2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        migrate(&mut db).unwrap();
+        migrate(&mut db).unwrap();
+        assert_eq!(
+            db.pragma_query_value::<u32, _>(None, "user_version", |r| r.get(0))
+                .unwrap(),
+            VERSION
+        );
+        let columns = db
+            .prepare("PRAGMA table_info(saved_searches)")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(1))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert!(columns.iter().any(|c| c == "acknowledged_at"));
+        let (unread, new_at, ack_at): (i64, Option<String>, Option<String>) = db
+            .query_row(
+                "SELECT unread_new_results, new_results_at, acknowledged_at
+                 FROM saved_searches WHERE saved_search_id='s1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(unread, 1);
+        assert_eq!(new_at.as_deref(), Some("2026-01-01T00:00:00Z"));
+        assert_eq!(ack_at, None);
     }
 
     #[test]
