@@ -106,6 +106,7 @@ class DiscoveryController(
             localProfileStrictIds = if (invalidateProfiles) emptySet() else it.localProfileStrictIds,
             mergeNotice = if (clearMergeNotice) null else it.mergeNotice,
             pendingMergeListingId = if (clearMergeNotice) null else it.pendingMergeListingId) }
+    }
 
     internal suspend fun discoveryPage(): DiscoveryProjection {
         val active = _searchUiState.value.response
