@@ -246,7 +246,6 @@ internal fun ProfileGridCard(
                 CustomAccessibilityAction("Favorit") { onDecision(Preference.FAVORITE); true },
                 CustomAccessibilityAction("Gefällt") { onDecision(Preference.LIKE); true },
                 CustomAccessibilityAction("Gefällt nicht") { onDecision(Preference.DISLIKE); true },
-                CustomAccessibilityAction("Bewertung entfernen") { onDecision(Preference.NONE); true },
             )
         }
         GridCardContent(name, age, null, thumbnailUrl, localPath, enabled, onOpen,

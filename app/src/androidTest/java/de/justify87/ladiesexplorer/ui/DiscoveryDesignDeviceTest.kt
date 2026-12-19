@@ -627,14 +627,18 @@ class DiscoveryDesignDeviceTest {
             assertTrue(bounds.height >= bounds.width / 1.03f - 1f)
             rule.onNodeWithText(name).assertDoesNotExist()
             rule.onNodeWithText("30").assertExists()
+            assertEquals(
+                listOf("Favorit", "Gefällt", "Gefällt nicht"),
+                card.fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label },
+            )
             for ((label, value) in listOf("Favorit" to Preference.FAVORITE, "Gefällt" to Preference.LIKE,
-                "Gefällt nicht" to Preference.DISLIKE, "Bewertung entfernen" to Preference.NONE)) {
+                "Gefällt nicht" to Preference.DISLIKE)) {
                 val action = card.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == label }
                 rule.runOnIdle { assertTrue(action.action()) }
                 card.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, gridPreferenceLabel(value)))
             }
         }
-        rule.runOnIdle { assertEquals(listOf(Preference.FAVORITE, Preference.LIKE, Preference.DISLIKE, Preference.NONE,
-            Preference.FAVORITE, Preference.LIKE, Preference.DISLIKE, Preference.NONE), decisions) }
+        rule.runOnIdle { assertEquals(listOf(Preference.FAVORITE, Preference.LIKE, Preference.DISLIKE,
+            Preference.FAVORITE, Preference.LIKE, Preference.DISLIKE), decisions) }
     }
 }

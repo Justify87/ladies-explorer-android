@@ -170,6 +170,14 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
                 if (openDiscovery && !searchAccepted()) {
                     throw CancellationException("Search cancelled before presenting page 1")
                 }
+                if (_discoverState.value.busy || _searchUiState.value.activeProjectionPending ||
+                    visibility != _discoverState.value.visibility) {
+                    _searchUiState.update { it.acceptPageStep(step, cards = null, openDiscovery = openDiscovery) }
+                    firstPresented = true
+                    acceptedRun = true
+                    if (!_discoverState.value.busy && !_discoverState.value.loading) c.refreshDiscovery()
+                    return
+                }
                 swipeSession.reset()
                 c.discoveryEpoch++
                 _discoverState.update {
@@ -192,7 +200,8 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
                 }
                 val visibility = _discoverState.value.visibility
                 val cards = core.activeSearchCards(step.response.searchRunId, step.response.local, visibility)
-                if (_discoverState.value.busy || _searchUiState.value.activeProjectionPending) {
+                if (_discoverState.value.busy || _searchUiState.value.activeProjectionPending ||
+                    visibility != _discoverState.value.visibility) {
                     _searchUiState.update { it.acceptPageStep(step, cards = null) }
                     return
                 }

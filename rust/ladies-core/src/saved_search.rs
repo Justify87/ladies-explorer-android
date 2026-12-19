@@ -1311,6 +1311,26 @@ mod tests {
     }
 
     #[test]
+    fn local_visibility_accepts_obsolete_camel_case_hide_flags() {
+        let legacy = json!({
+            "city": "Leipzig",
+            "local": {
+                "videoOnly": true,
+                "hideDislikes": true,
+                "hideLikes": true
+            }
+        });
+        assert_eq!(
+            local_visibility(&legacy.to_string()).unwrap(),
+            LocalVisibility {
+                video_only: true,
+                photos_only: false,
+                image_mode: "ALL".into(),
+            }
+        );
+    }
+
+    #[test]
     fn imported_slug_filters_are_visible_and_stable_when_saved_again() {
         let core = LadiesCore::new(":memory:".into()).unwrap();
         let legacy = r#"{"city":"Leipzig","radius":20,"category":"locations","selected":{"treffpunkt":["treffen-haus"],"service":["zungenkuss"]}}"#;
