@@ -54,8 +54,9 @@ def parse_diff(raw):
 
 def is_documentation_path(path):
     # Keep Markdown under app/, rust/, Gradle and other build-input trees in full CI.
+    # Harness contracts under .project/ and .agents/ are documentation at any depth.
     return path.endswith(b".md") and (
-        b"/" not in path or path.startswith(b"docs/") or
+        b"/" not in path or path.startswith((b"docs/", b".project/", b".agents/")) or
         (path.startswith(b"tools/") and path.count(b"/") == 1)
     )
 

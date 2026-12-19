@@ -161,6 +161,22 @@ class CiScopeTest(unittest.TestCase):
                 self.assert_policy(classify(dict(ENV, VERIFY_NATIVE_CACHE="true", MEASURE_ANDROID_BUILD="true")),
                                    "full", False, False)
 
+    @patch("ci_scope.subprocess.check_output")
+    def test_harness_markdown_is_docs(self, command):
+        for path in (b".project/PLAN.md", b".agents/skills/work-order/SKILL.md"):
+            with self.subTest(path=path):
+                command.side_effect = [f"{MERGE} {BASE} {HEAD}\n".encode(), diff(path)]
+                self.assert_policy(classify(ENV), "docs", False, False)
+        for path in (b".project/x.json", b".agents/x.py", b"app/.project/PLAN.md"):
+            with self.subTest(path=path):
+                command.side_effect = [f"{MERGE} {BASE} {HEAD}\n".encode(), diff(path)]
+                self.assert_policy(classify(ENV), "full", False, False)
+        for raw in (diff(b".project/PLAN.md", new=b"100755"),
+                    diff(b".agents/skills/work-order/SKILL.md", b"T", new=b"120000"),
+                    diff(b".project/PLAN.md") + diff(b".agents/x.py")):
+            with self.subTest(raw=raw):
+                self.assertFalse(is_docs_only(parse_diff(raw)))
+
     def test_manual_inputs_independent(self):
         for n in (True, False):
             for m in (True, False):
