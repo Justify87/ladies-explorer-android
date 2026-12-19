@@ -707,6 +707,34 @@ impl LadiesCore {
         }
         Ok(())
     }
+
+    pub fn set_preference(&self, person_id: i64, preference: Preference) -> Result<(), CoreError> {
+        let db = self.connection()?;
+        let changed = db.execute(
+            "UPDATE person_user_state
+             SET preference = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+             WHERE person_id = ?2",
+            params![preference.as_db(), person_id],
+        )?;
+        if changed == 0 {
+            return Err(CoreError::PersonNotFound(person_id));
+        }
+        Ok(())
+    }
+
+    pub fn set_favorite(&self, person_id: i64, favorite: bool) -> Result<(), CoreError> {
+        let db = self.connection()?;
+        let changed = db.execute(
+            "UPDATE person_user_state
+             SET favorite = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+             WHERE person_id = ?2",
+            params![favorite, person_id],
+        )?;
+        if changed == 0 {
+            return Err(CoreError::PersonNotFound(person_id));
+        }
+        Ok(())
+    }
 }
 
 const PERSON_QUERY_BY_ID: &str = r#"
@@ -754,34 +782,6 @@ impl LadiesCore {
     fn get_person(&self, person_id: i64) -> Result<Option<PersonSummary>, CoreError> {
         let db = self.connection()?;
         person_from(&db, person_id)
-    }
-
-    pub fn set_preference(&self, person_id: i64, preference: Preference) -> Result<(), CoreError> {
-        let db = self.connection()?;
-        let changed = db.execute(
-            "UPDATE person_user_state
-             SET preference = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-             WHERE person_id = ?2",
-            params![preference.as_db(), person_id],
-        )?;
-        if changed == 0 {
-            return Err(CoreError::PersonNotFound(person_id));
-        }
-        Ok(())
-    }
-
-    pub fn set_favorite(&self, person_id: i64, favorite: bool) -> Result<(), CoreError> {
-        let db = self.connection()?;
-        let changed = db.execute(
-            "UPDATE person_user_state
-             SET favorite = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-             WHERE person_id = ?2",
-            params![favorite, person_id],
-        )?;
-        if changed == 0 {
-            return Err(CoreError::PersonNotFound(person_id));
-        }
-        Ok(())
     }
 
     pub fn create_person(&self, display_name: Option<String>) -> Result<i64, CoreError> {
