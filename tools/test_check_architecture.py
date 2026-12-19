@@ -5,7 +5,8 @@ from pathlib import Path
 import sys
 
 from check_architecture import (APP, BASE, VIDEO, PKG, LOCAL_OPTIONS, source_file, wiring,
-                                tracked_paths, dependency_file, manifest_errors, native_errors)
+                                tracked_paths, dependency_file, manifest_errors, native_errors,
+                                backup_config_errors, CLOUD_DOMAINS, DEVICE_DOMAINS)
 
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
 GOOD_APP = "RustImageNetworkClient(core::loadDisplayImage)\nNetworkFetcher.Factory(client)"
@@ -17,7 +18,7 @@ GOOD_VIDEO = ("\n".join(f'"{name}" to "{value}"' for name, value in LOCAL_OPTION
 def manifest(permissions=("android.permission.INTERNET",), allow_backup="false"):
     perms = "".join(f'<uses-permission android:name="{p}"/>' for p in permissions)
     return (f'<manifest xmlns:android="{ANDROID_NS}" package="{PKG}.debug">{perms}'
-            f'<application android:allowBackup="{allow_backup}"/></manifest>')
+            f'<application android:allowBackup="{allow_backup}" android:dataExtractionRules="@xml/data_extraction_rules" android:fullBackupContent="@xml/backup_rules"/></manifest>')
 
 
 def rules(errors):
@@ -85,6 +86,22 @@ class ApkTest(unittest.TestCase):
         self.assertEqual(["ARC-08"], rules(manifest_errors(manifest(allow_backup="true"))))
         self.assertEqual(["ARC-08"], rules(manifest_errors(manifest(permissions=()))))
 
+    def test_backup_rules_must_exclude_all_domains(self):
+        ok = ('<data-extraction-rules><cloud-backup>' + "".join(f'<exclude domain="{d}" path="."/>' for d in CLOUD_DOMAINS)
+              + '</cloud-backup><device-transfer>' + "".join(f'<exclude domain="{d}" path="."/>' for d in DEVICE_DOMAINS)
+              + '</device-transfer></data-extraction-rules>')
+        backup = ('<full-backup-content>' + "".join(f'<exclude domain="{d}" path="."/>' for d in CLOUD_DOMAINS)
+                  + '</full-backup-content>')
+        wired = 'android:dataExtractionRules="@xml/data_extraction_rules" android:fullBackupContent="@xml/backup_rules"'
+        self.assertEqual([], backup_config_errors(wired, ok, backup))
+        self.assertEqual(["ARC-08"], rules(backup_config_errors(wired, ok.replace('domain="device_file"', 'domain="x"'), backup)))
+        self.assertEqual(["ARC-08"], rules(backup_config_errors(wired, ok, backup.replace('domain="root"', 'domain="x"'))))
+        self.assertEqual(["ARC-08"], rules(backup_config_errors("", ok, backup)))
+
+    def test_manifest_requires_backup_rule_attributes(self):
+        bare = f'<manifest xmlns:android="{ANDROID_NS}" package="{PKG}.debug"><uses-permission android:name="android.permission.INTERNET"/><application android:allowBackup="false"/></manifest>'
+        self.assertEqual(["ARC-08"], rules(manifest_errors(bare)))
+
     def test_native_bridge_required(self):
         self.assertEqual([], native_errors(["lib/arm64-v8a/libladies_core.so", "lib/arm64-v8a/libjnidispatch.so"]))
         self.assertEqual(["ARC-04"], rules(native_errors(["lib/arm64-v8a/libladies_core.so"])))
@@ -105,7 +122,15 @@ class RealRepositoryTest(unittest.TestCase):
                                   capture_output=True, text=True, timeout=60).returncode
 
     def test_clean_tree_passes_and_violation_fails(self):
-        clean = {APP: GOOD_APP, VIDEO: GOOD_VIDEO, BASE + "ui/Example.kt": "class Example"}
+        clean = {APP: GOOD_APP, VIDEO: GOOD_VIDEO, BASE + "ui/Example.kt": "class Example",
+                 "app/src/main/AndroidManifest.xml": '<application android:dataExtractionRules="@xml/data_extraction_rules" android:fullBackupContent="@xml/backup_rules"/>',
+                 "app/src/main/res/xml/data_extraction_rules.xml": "".join(
+                     [f'<data-extraction-rules><cloud-backup>']
+                     + [f'<exclude domain="{d}" path="."/>' for d in CLOUD_DOMAINS]
+                     + ['</cloud-backup><device-transfer>']
+                     + [f'<exclude domain="{d}" path="."/>' for d in DEVICE_DOMAINS]
+                     + ['</device-transfer></data-extraction-rules>']),
+                 "app/src/main/res/xml/backup_rules.xml": "<full-backup-content>" + "".join(f'<exclude domain="{d}" path="."/>' for d in CLOUD_DOMAINS) + "</full-backup-content>"}
         self.assertEqual(0, self.run_script(clean))
         self.assertEqual(1, self.run_script({**clean, BASE + "ui/Example.kt": "import java.net.URL"}))
 

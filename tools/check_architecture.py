@@ -13,6 +13,8 @@ PKG = "de.justify87.ladiesexplorer"
 BASE = "app/src/main/java/" + PKG.replace(".", "/") + "/"
 APP = BASE + "LadiesApplication.kt"
 VIDEO = BASE + "ui/GalleryVideo.kt"
+MANIFEST = "app/src/main/AndroidManifest.xml"
+RES_XML = "app/src/main/res/xml"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 
 # SDK map transport is allowed (Coil adapter below); application HTTP is not.
@@ -147,6 +149,35 @@ def check_source(root):
         if p.name.endswith(".gradle.kts") or p.name.endswith(".gradle") or path == "gradle/libs.versions.toml":
             errors += dependency_file(path, (root / path).read_text(encoding="utf-8"))
     errors += wiring(*[(root / p).read_text(encoding="utf-8") for p in (APP, VIDEO)])
+    errors += backup_config_errors(
+        (root / MANIFEST).read_text(encoding="utf-8"),
+        (root / RES_XML / "data_extraction_rules.xml").read_text(encoding="utf-8"),
+        (root / RES_XML / "backup_rules.xml").read_text(encoding="utf-8"),
+    )
+    return errors
+
+
+CLOUD_DOMAINS = {"root", "file", "database", "sharedpref", "external"}
+DEVICE_DOMAINS = CLOUD_DOMAINS | {"device_root", "device_file", "device_database", "device_sharedpref"}
+
+
+def excluded_domains(xml, section=None):
+    root = ET.fromstring(xml)
+    scope = root.find(section) if section else root
+    return {el.get("domain") for el in scope.iter("exclude")} if scope is not None else set()
+
+
+def backup_config_errors(manifest_text, extraction_xml, backup_xml):
+    label = "app/src/main/res/xml"
+    errors = []
+    if '"@xml/data_extraction_rules"' not in manifest_text or '"@xml/backup_rules"' not in manifest_text:
+        errors.append(issue("ARC-08", "app/src/main/AndroidManifest.xml", "backup/transfer rules not wired"))
+    for missing in sorted(CLOUD_DOMAINS - excluded_domains(extraction_xml, "cloud-backup")):
+        errors.append(issue("ARC-08", label + "/data_extraction_rules.xml", "cloud-backup must exclude " + missing))
+    for missing in sorted(DEVICE_DOMAINS - excluded_domains(extraction_xml, "device-transfer")):
+        errors.append(issue("ARC-08", label + "/data_extraction_rules.xml", "device-transfer must exclude " + missing))
+    for missing in sorted(CLOUD_DOMAINS - excluded_domains(backup_xml)):
+        errors.append(issue("ARC-08", label + "/backup_rules.xml", "full backup must exclude " + missing))
     return errors
 
 
@@ -162,6 +193,8 @@ def manifest_errors(xml):
         return errors + [issue("ARC-08", label, "missing application")]
     if app.get(ANDROID + "allowBackup") != "false":
         errors.append(issue("ARC-08", label, "private data backup must be disabled"))
+    if not app.get(ANDROID + "dataExtractionRules") or not app.get(ANDROID + "fullBackupContent"):
+        errors.append(issue("ARC-08", label, "backup and device-transfer rules missing"))
     permissions = {el.get(ANDROID + "name") for el in root if el.tag == "uses-permission"}
     for name in sorted(permissions - ALLOWED_PERMISSIONS, key=str):
         errors.append(issue("ARC-08", label, "unexpected permission: " + str(name)))
