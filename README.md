@@ -80,7 +80,7 @@ python3 tools/check_architecture.py
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug -Pladies.abis=arm64-v8a --stacktrace --continue --profile
 ```
 
-Die CI prüft die in [ARCHITECTURE.md](.project/ARCHITECTURE.md#automatisierte-architekturverträge) beschriebenen Architekturverträge im bestehenden Core-Job und am tatsächlich erzeugten ARM64-Debug-APK vor dem Upload. Lokal nach dem Build: `python3 tools/check_architecture.py --apk app/build/outputs/apk/debug/app-debug.apk --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" --aapt2 /pfad/zum/sdk/build-tools/version/aapt2`. Prüfgrenzen und konkrete Regeln stehen im verlinkten Architekturvertrag.
+Die CI prüft die in [ARCHITECTURE.md](.project/ARCHITECTURE.md#10-automatisierte-architekturverträge) beschriebenen Architekturverträge im bestehenden Core-Job und am tatsächlich erzeugten ARM64-Debug-APK vor dem Upload. Lokal nach dem Build: `python3 tools/check_architecture.py --apk app/build/outputs/apk/debug/app-debug.apk --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" --aapt2 /pfad/zum/sdk/build-tools/version/aapt2`. Prüfgrenzen und konkrete Regeln stehen im verlinkten Architekturvertrag.
 
 Eine grüne CI beweist keine funktionierende reale Website-Suche oder native Geräte-UX. Geräteprüfaufgaben werden nach der [Geräte-Merge-Regel](.project/WORKFLOWS.md#1-pr--und-branch-lebenszyklus) abgeschlossen; nach Installation unter Einstellungen Datenbankstatus (Schema v3) kontrollieren.
 
@@ -100,7 +100,7 @@ python3 tools/m05-reference.py /tmp/m05-reference --clock 2026-11-18T12:00:00+00
 (cd rust && M05_REFERENCE_DB=/tmp/m05-reference/ladies.sqlite cargo test --workspace --locked m05_native_reference_fixture -- --ignored)
 ```
 
-Acht künstliche Personen, neun Inserate, 18 Snapshots, Präferenz-/Favorit-Kombinationen, geometrische Medien, example.invalid; `scenarios.json` enthält stabile IDs und Szenarien. Aktuelle Watchlist: Uhrzeit weglassen. Der opt-in-Rust-Test öffnet diese native Datenbank und prüft Schema, Medienpfad, Präferenz, Notiz, Snapshot-Anzahl und Fremdschlüssel, keine Geräte-UI. Zielverzeichnis neu, keine echten Daten überschreiben; ausschließlich Testdaten. Spezifische Regressionsverträge: [ARCHITECTURE](.project/ARCHITECTURE.md#automatisierte-architekturverträge), visuelle Prüfung: [DESIGN](DESIGN.md#prüfung-und-gestaltungsspielraum).
+Acht künstliche Personen, neun Inserate, 18 Snapshots, Präferenz-/Favorit-Kombinationen, geometrische Medien, example.invalid; `scenarios.json` enthält stabile IDs und Szenarien. Aktuelle Watchlist: Uhrzeit weglassen. Der opt-in-Rust-Test öffnet diese native Datenbank und prüft Schema, Medienpfad, Präferenz, Notiz, Snapshot-Anzahl und Fremdschlüssel, keine Geräte-UI. Zielverzeichnis neu, keine echten Daten überschreiben; ausschließlich Testdaten. Spezifische Regressionsverträge: [ARCHITECTURE](.project/ARCHITECTURE.md#10-automatisierte-architekturverträge), visuelle Prüfung: [DESIGN](DESIGN.md#prüfung-und-gestaltungsspielraum).
 
 ## Dokumentation
 

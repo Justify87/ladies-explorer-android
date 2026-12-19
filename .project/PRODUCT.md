@@ -57,7 +57,7 @@ Fachlicher Soll-Vertrag der eigenständigen lokalen Android-App: Produktziel, Fu
 - Reset/Replay starten Traversierung neu, ohne persistierte Entscheidungen zu löschen.
 - Standalone-Präferenz, Neutral-Rücksetzung und Favorit erzeugen keine Deck-Visits.
 - Grid erlaubt Like/Dislike ohne Profilöffnung durch horizontale Geste und zugängliche nicht-gestische Aktionen einschließlich Neutral-Rücksetzung. Die bestätigte Präferenz wird gemeinsam projiziert; kein exklusives Grid-Ausblenden. Der letzte gültige Grid-Commit ist innerhalb des aktuellen Grid-Kontexts per erwartungsgeprüftem Undo rückgängig zu machen, ohne Deck-Visit. Bei Writefehler bleibt der fachliche Zustand unverändert; bei Readfehler gilt der bestehende Recovery-Vertrag.
-- Technische Kontext- und Commit-Sicherheit: [ARCHITECTURE](ARCHITECTURE.md#operations--und-konsistenzmodell).
+- Technische Kontext- und Commit-Sicherheit: [ARCHITECTURE](ARCHITECTURE.md#7-operations--und-konsistenzmodell).
 
 ## §4 Profile, Medien und Kontakte
 
@@ -144,7 +144,7 @@ Fachlicher Soll-Vertrag der eigenständigen lokalen Android-App: Produktziel, Fu
 - Eine begrenzte Sitzung bleibt erhalten; Löschen entfernt sie und schaltet Aufnahme aus. HAR 1.2 ist speicher-/teilbar mit realen Werten und erkennbaren Auslassungen/Fehlern, ohne erfundene Einzelzeiten.
 - Keine Medienbodies, zusätzlichen Requests, Replay, Mitschnitt fremder Apps, Proxy oder MapLibre-Kacheln.
 - Vertrauliche Header und Parameter maskieren. Übrige Inhalte können personenbezogen sein: nur bewusster Export, keine automatische Weitergabe.
-- Technische Grenzen: [ARCHITECTURE](ARCHITECTURE.md#diagnoseinfrastruktur).
+- Technische Grenzen: [ARCHITECTURE](ARCHITECTURE.md#8-diagnoseinfrastruktur).
 
 ## §10 Weitere Produktgrenzen
 
