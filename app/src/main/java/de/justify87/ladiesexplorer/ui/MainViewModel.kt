@@ -179,13 +179,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
-    private val _mapState = MutableStateFlow(MapUiState())
-    val mapState: StateFlow<MapUiState> = _mapState
-    private var mapEpoch = 0L
-    private var mapControl: RequestControl? = null
-    private var mapRefreshPending = false
-    private var mapUserCancelled = false
-    private var locationPreparationActive = false
+    private val map = MapController(core, discovery, viewModelScope, ::refreshDiscovery)
+    val mapState: StateFlow<MapUiState> = map.state
+    internal fun cancelRenderedMapResolution() = map.cancelRendered()
+    internal fun setLocationPreparationActive(active: Boolean) = map.setLocationPreparationActive(active)
     private var savedStatusControl: RequestControl? = null
     private var savedStatusAttemptId = 0L
 
@@ -345,7 +342,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val swipeInvalidation by lazy {
         SwipeProjectionInvalidation(savedSearch::refreshProjection,
-            { refreshDiscoveryAfter(null, background = swipeVisible) }, ::ensureMap)
+            { refreshDiscoveryAfter(null, background = swipeVisible) }, map::ensure)
     }
 
     private val profileOperations by lazy {
@@ -360,7 +357,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 epoch = { discoveryEpoch }, nextEpoch = { ++discoveryEpoch },
                 pending = { swipeInvalidation.pending }, projectDiscovery = ::projectDiscovery,
                 discovery = ::refreshDiscovery, savedSearch = savedSearch::refreshProjection,
-                map = { refreshMap() }, home = home::refresh,
+                map = { map.refresh() }, home = home::refresh,
                 admitSwipe = { admittedSwipe(it) != null },
                 beginMerge = { invalidateSwipeActions() },
                 mergeCommitted = ::onIdentityMergeCommitted,
@@ -410,7 +407,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         savedStatusControl?.cancel()
         savedSearch.cancelCheck()
-        cancelMapResolution()
+        map.cancelResolution()
         clearPreview()
         invalidateActiveSearch()
         profileOperations.invalidateProfileRequest()
@@ -595,7 +592,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         savedLoadingMore = false, savedRecentLoadingMore = false, error = null)
                 }
                 _searchUiState.update { it.acceptRun(result, cards) }
-                refreshMap()
+                map.refresh()
                 acceptedRun = true
             } catch (cancellation: CancellationException) {
                 if (searchAccepted()) _searchUiState.update { it.endRun() }
@@ -619,120 +616,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         searchRun = run
         run.start()
-    }
-
-    private fun mapMembership(): MapMembership? =
-        currentMapMembership(_discoverState.value, _searchUiState.value)
-
-    private fun ensureMap() {
-        val membership = mapMembership() ?: return
-        val state = _mapState.value
-        if (_discoverState.value.error != null) {
-            refreshDiscovery()
-        } else if (state.membership != membership || state.needsLocationPreparation()) {
-            refreshMap()
-        }
-    }
-
-    private fun refreshMap(allowBackfill: Boolean = true) {
-        if (!locationPreparationActive) return
-        val membership = mapMembership()
-        if (mapControl != null) {
-            mapRefreshPending = membership != null
-            // A new local observation can change coordinates without changing membership.
-            ++mapEpoch
-            if (_mapState.value.membership != membership) {
-                cancelMapResolution()
-                _mapState.update { it.copy(membership = membership, overview = null, loading = false,
-                    error = null) }
-            }
-            return
-        }
-        if (membership == null) return
-        val epoch = ++mapEpoch
-        val discoveryError = _discoverState.value.error
-        if (discoveryError != null) {
-            _mapState.update { it.copy(membership = membership, overview = null, loading = false,
-                error = discoveryError) }
-            return
-        }
-        val control = RequestControl()
-        mapControl = control
-        mapUserCancelled = false
-        _mapState.update {
-            val cached = it.overview.takeIf { _ -> it.membership == membership }
-            it.copy(membership = membership, overview = cached, loading = cached == null,
-                resolving = true, cancelling = false, error = null)
-        }
-        viewModelScope.launch {
-            fun current() = epoch == mapEpoch && mapMembership() == membership
-            suspend fun readOverview(failureMessage: String? = null) {
-                projectMapOverview(_mapState, ::current, {
-                    core.mapOverview(membership.listingIds, membership.runId).also {
-                        check(membership.matches(it)) { "Kartenmitgliedschaft hat sich geändert" }
-                    }
-                }) { state, overview ->
-                    state.copy(overview = overview, loading = false, error = failureMessage)
-                }
-            }
-            try {
-                // Publish already prepared locations before any remaining backfill.
-                readOverview()
-                if (allowBackfill && current() && !_mapState.value.cancelling &&
-                    (_mapState.value.overview?.pendingLocations ?: 0u) > 0u) {
-                    var failureMessage: String? = null
-                    try {
-                        core.prepareMapLocations(membership.listingIds, membership.runId, control)
-                    } catch (cancelled: CancellationException) {
-                        control.cancel()
-                        throw cancelled
-                    } catch (failure: Exception) {
-                        if (!_mapState.value.cancelling) {
-                            failureMessage = failure.message ?: "Standortaufbereitung fehlgeschlagen"
-                        }
-                    }
-                    if (current()) readOverview(failureMessage)
-                }
-            } finally {
-                if (mapControl === control) {
-                    mapControl = null
-                    _mapState.update { it.copy(resolving = false, cancelling = false) }
-                }
-            }
-            val nextMembership = mapMembership()
-            if (mapRefreshPending || nextMembership != membership) {
-                mapRefreshPending = false
-                // Cancel stops backfill, not reconciliation of already committed observations.
-                refreshMap(allowBackfill = !mapUserCancelled || nextMembership != membership)
-            }
-        }
-    }
-
-    internal fun cancelRenderedMapResolution() {
-        val map = _mapState.value
-        if (map.resolving && !map.cancelling) {
-            mapUserCancelled = true
-            cancelMapResolution()
-        }
-    }
-
-    private fun cancelMapResolution() {
-        val control = mapControl ?: return
-        control.cancel()
-        _mapState.update { it.copy(cancelling = true) }
-    }
-
-    internal fun setLocationPreparationActive(active: Boolean) {
-        if (locationPreparationActive == active) return
-        locationPreparationActive = active
-        if (active) {
-            mapUserCancelled = false
-            refreshMap()
-        } else {
-            ++mapEpoch
-            mapRefreshPending = false
-            cancelMapResolution()
-        }
     }
 
     private suspend fun discoveryPage(): DiscoveryProjection {
@@ -768,7 +651,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun projectDiscovery(epoch: Long): Boolean {
         val result = discoveryPublisher.project(epoch)
-        if (epoch == discoveryEpoch) refreshMap()
+        if (epoch == discoveryEpoch) map.refresh()
         return result
     }
 
@@ -807,7 +690,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 if (background) {
                     discoveryPublisher.project(epoch, background = true)
-                    if (epoch == discoveryEpoch) refreshMap()
+                    if (epoch == discoveryEpoch) map.refresh()
                 } else projectDiscovery(epoch)
                 if (epoch == discoveryEpoch && message != null) _discoverState.update { it.copy(mutationError = message) }
             } finally {
@@ -835,7 +718,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         localWindow = maxOf(localWindow, membership.size)
                         it.copy(cards = cards, localCards = membership, nextCursor = page.nextCursor, loadingMore = false)
                     }
-                    refreshMap()
+                    map.refresh()
                 }
             } catch (cancellation: CancellationException) {
                 if (epoch == discoveryEpoch) _discoverState.update { it.copy(loadingMore = false) }
@@ -1107,7 +990,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     current.copy(savedStatusProgress = current.savedStatusProgress?.copy(running = false))
                 }
             }
-        }, afterWrite = { refreshMap() }, recoverWriteFailure = { refreshMap() })
+        }, afterWrite = { map.refresh() }, recoverWriteFailure = { map.refresh() })
     }
 
     internal fun choosePreference(row: SavedPersonRow, preference: Preference) {
@@ -1125,7 +1008,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val listing = row.card?.listingId
             if (listing != null) core.setListingFavorite(listing, !row.favorite)
             else core.setPersonFavorite(row.personId, !row.favorite)
-        }, afterWrite = { refreshMap() }, recoverWriteFailure = { refreshMap() })
+        }, afterWrite = { map.refresh() }, recoverWriteFailure = { map.refresh() })
     }
 
     private fun updateNote(personId: Long, transform: (NoteEditorState) -> NoteEditorState) {
@@ -1206,7 +1089,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     internal fun openMapProfile(profile: MapProfile): Boolean {
-        if (!mapProfileOpenable(_mapState.value, _discoverState.value, _searchUiState.value)) return false
+        if (!mapProfileOpenable(map.state.value, _discoverState.value, _searchUiState.value)) return false
         return openDiscoverySwipe(profile.listingId, profile.personId)
     }
 
@@ -1246,7 +1129,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         swipeSession.reconcileMerge(token.ownerId, target, preferred)
         // Recover merged listings locally; other cards may not yet have snapshots.
         invalidateSwipeProfilesLocally(token.listingId)
-        _mapState.update { it.copy(overview = null) }
+        map.state.update { it.copy(overview = null) }
         _discoverState.update {
             it.copy(pendingMergeListingId = if (token is SwipeActionToken) token.listingId else null,
                 canUndoSwipe = swipeSession.last != null)
