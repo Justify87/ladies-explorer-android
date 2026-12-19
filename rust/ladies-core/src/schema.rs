@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use crate::CoreError;
 
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 5;
 const APPLICATION_ID: i32 = 0x4C44_5850; // LDXP: Ladies Explorer Android
 
 pub(crate) const VERSION_1: &str = r#"
@@ -419,6 +419,33 @@ CREATE TABLE listing_locations (
 );
 "#;
 
+const VERSION_4: &str = r#"
+CREATE TABLE person_user_state_v4 (
+    person_id INTEGER PRIMARY KEY REFERENCES persons(person_id) ON DELETE CASCADE,
+    preference TEXT NOT NULL DEFAULT 'NONE' CHECK (preference IN ('NONE','LIKE','DISLIKE','FAVORITE')),
+    repeat_interest TEXT NOT NULL DEFAULT 'UNKNOWN',
+    private_note TEXT,
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+INSERT INTO person_user_state_v4 (person_id, preference, repeat_interest, private_note, updated_at)
+SELECT person_id,
+       CASE WHEN favorite = 1 THEN 'FAVORITE' ELSE preference END,
+       repeat_interest,
+       private_note,
+       updated_at
+FROM person_user_state;
+DROP TRIGGER person_initial_user_state;
+DROP TABLE person_user_state;
+ALTER TABLE person_user_state_v4 RENAME TO person_user_state;
+CREATE TRIGGER person_initial_user_state
+AFTER INSERT ON persons
+BEGIN
+    INSERT INTO person_user_state (person_id) VALUES (NEW.person_id);
+END;
+"#;
+
+const VERSION_5: &str = "ALTER TABLE saved_searches ADD COLUMN acknowledged_at TEXT;";
+
 fn schema_manifest(db: &Connection) -> Result<Vec<(String, String, String)>, CoreError> {
     let mut query = db.prepare(
         "SELECT type, name, sql FROM sqlite_master
@@ -437,6 +464,12 @@ fn validate_schema(db: &Connection, version: u32) -> Result<(), CoreError> {
     }
     if version >= 3 {
         reference.execute_batch(VERSION_3)?;
+    }
+    if version >= 4 {
+        reference.execute_batch(VERSION_4)?;
+    }
+    if version >= 5 {
+        reference.execute_batch(VERSION_5)?;
     }
     if schema_manifest(db)? != schema_manifest(&reference)? {
         return Err(CoreError::SchemaMismatch(format!(
@@ -497,7 +530,15 @@ pub fn migrate(db: &mut Connection) -> Result<(), CoreError> {
     if version < 2 {
         tx.execute_batch(VERSION_2)?;
     }
-    tx.execute_batch(VERSION_3)?;
+    if version < 3 {
+        tx.execute_batch(VERSION_3)?;
+    }
+    if version < 4 {
+        tx.execute_batch(VERSION_4)?;
+    }
+    if version < 5 {
+        tx.execute_batch(VERSION_5)?;
+    }
     tx.pragma_update(None, "user_version", VERSION)?;
     validate_schema(&tx, VERSION)?;
     let broken: bool = tx.prepare("PRAGMA foreign_key_check")?.exists([])?;
@@ -614,6 +655,178 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn version_three_migration_folds_favorite_into_preference() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(VERSION_1).unwrap();
+        db.execute_batch(VERSION_2).unwrap();
+        db.execute_batch(VERSION_3).unwrap();
+        db.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        db.pragma_update(None, "user_version", 3).unwrap();
+        db.execute_batch(
+            r#"PRAGMA foreign_keys=ON;
+            INSERT INTO persons(person_id) VALUES (1),(2),(3),(4),(5),(6);
+            UPDATE person_user_state SET preference='NONE', favorite=0, repeat_interest='YES', private_note='n1', updated_at='2026-01-01T00:00:00Z' WHERE person_id=1;
+            UPDATE person_user_state SET preference='NONE', favorite=1, repeat_interest='NO', private_note='n2', updated_at='2026-01-02T00:00:00Z' WHERE person_id=2;
+            UPDATE person_user_state SET preference='LIKE', favorite=0, repeat_interest='UNKNOWN', private_note=NULL, updated_at='2026-01-03T00:00:00Z' WHERE person_id=3;
+            UPDATE person_user_state SET preference='LIKE', favorite=1, repeat_interest='YES', private_note='n4', updated_at='2026-01-04T00:00:00Z' WHERE person_id=4;
+            UPDATE person_user_state SET preference='DISLIKE', favorite=0, repeat_interest='NO', private_note='n5', updated_at='2026-01-05T00:00:00Z' WHERE person_id=5;
+            UPDATE person_user_state SET preference='DISLIKE', favorite=1, repeat_interest='UNKNOWN', private_note='n6', updated_at='2026-01-06T00:00:00Z' WHERE person_id=6;"#,
+        )
+        .unwrap();
+        migrate(&mut db).unwrap();
+        migrate(&mut db).unwrap();
+        assert_eq!(
+            db.pragma_query_value::<u32, _>(None, "user_version", |r| r.get(0))
+                .unwrap(),
+            VERSION
+        );
+        let columns = db
+            .prepare("PRAGMA table_info(person_user_state)")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(1))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(
+            columns,
+            vec![
+                "person_id",
+                "preference",
+                "repeat_interest",
+                "private_note",
+                "updated_at"
+            ]
+        );
+        let rows = db
+            .prepare(
+                "SELECT person_id, preference, repeat_interest, private_note, updated_at
+                 FROM person_user_state ORDER BY person_id",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                (
+                    1,
+                    "NONE".into(),
+                    "YES".into(),
+                    Some("n1".into()),
+                    "2026-01-01T00:00:00Z".into()
+                ),
+                (
+                    2,
+                    "FAVORITE".into(),
+                    "NO".into(),
+                    Some("n2".into()),
+                    "2026-01-02T00:00:00Z".into()
+                ),
+                (
+                    3,
+                    "LIKE".into(),
+                    "UNKNOWN".into(),
+                    None,
+                    "2026-01-03T00:00:00Z".into()
+                ),
+                (
+                    4,
+                    "FAVORITE".into(),
+                    "YES".into(),
+                    Some("n4".into()),
+                    "2026-01-04T00:00:00Z".into()
+                ),
+                (
+                    5,
+                    "DISLIKE".into(),
+                    "NO".into(),
+                    Some("n5".into()),
+                    "2026-01-05T00:00:00Z".into()
+                ),
+                (
+                    6,
+                    "FAVORITE".into(),
+                    "UNKNOWN".into(),
+                    Some("n6".into()),
+                    "2026-01-06T00:00:00Z".into()
+                ),
+            ]
+        );
+        assert!(
+            db.execute(
+                "UPDATE person_user_state SET preference='INVALID' WHERE person_id=1",
+                [],
+            )
+            .is_err()
+        );
+        db.execute("INSERT INTO persons(person_id) VALUES (7)", [])
+            .unwrap();
+        let inserted: String = db
+            .query_row(
+                "SELECT preference FROM person_user_state WHERE person_id=7",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(inserted, "NONE");
+    }
+
+    #[test]
+    fn version_four_migration_adds_acknowledged_at_to_saved_searches() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(VERSION_1).unwrap();
+        db.execute_batch(VERSION_2).unwrap();
+        db.execute_batch(VERSION_3).unwrap();
+        db.execute_batch(VERSION_4).unwrap();
+        db.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        db.pragma_update(None, "user_version", 4).unwrap();
+        db.execute(
+            "INSERT INTO saved_searches(saved_search_id,name,filters_json,unread_new_results,new_results_at)
+             VALUES ('s1','Leipzig','{}',1,'2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        migrate(&mut db).unwrap();
+        migrate(&mut db).unwrap();
+        assert_eq!(
+            db.pragma_query_value::<u32, _>(None, "user_version", |r| r.get(0))
+                .unwrap(),
+            VERSION
+        );
+        let columns = db
+            .prepare("PRAGMA table_info(saved_searches)")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(1))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert!(columns.iter().any(|c| c == "acknowledged_at"));
+        let (unread, new_at, ack_at): (i64, Option<String>, Option<String>) = db
+            .query_row(
+                "SELECT unread_new_results, new_results_at, acknowledged_at
+                 FROM saved_searches WHERE saved_search_id='s1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(unread, 1);
+        assert_eq!(new_at.as_deref(), Some("2026-01-01T00:00:00Z"));
+        assert_eq!(ack_at, None);
     }
 
     #[test]
@@ -784,14 +997,14 @@ mod tests {
         migrate(&mut db).unwrap();
         db.execute("INSERT INTO persons (display_name) VALUES ('Test')", [])
             .unwrap();
-        let state: (String, i64) = db
+        let state: String = db
             .query_row(
-                "SELECT preference, favorite FROM person_user_state WHERE person_id=1",
+                "SELECT preference FROM person_user_state WHERE person_id=1",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(state, ("NONE".into(), 0));
+        assert_eq!(state, "NONE");
     }
 
     #[test]

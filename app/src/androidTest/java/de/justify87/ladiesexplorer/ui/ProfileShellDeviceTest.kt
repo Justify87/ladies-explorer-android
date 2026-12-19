@@ -89,31 +89,30 @@ class ProfileShellDeviceTest {
         rule.runOnIdle { assertEquals(size, heroViewport) }
     }
 
-    @Test fun standaloneNeutralAndFavoriteRemainIndependentAndBusyBlocksWrites() {
+    @Test fun standaloneFavoriteAndResetShareUnifiedPreferenceAndBusyBlocksWrites() {
         var preference by mutableStateOf(Preference.LIKE)
-        var favorite by mutableStateOf(false)
         var busy by mutableStateOf(false)
         val decisions = mutableListOf<Preference>()
         rule.setContent {
             MaterialTheme {
                 ProfileActionRail(
-                    de.justify87.ladiesexplorer.core.PersonSummary(1, preference, favorite, 1u),
-                    busy, onFavorite = { favorite = !favorite },
+                    de.justify87.ladiesexplorer.core.PersonSummary(1, preference, 1u),
+                    busy,
                     onPreference = { value -> decisions.add(value); preference = value },
                 )
             }
         }
         rule.onNodeWithText("Favorit").performClick()
-        rule.onNodeWithText("Neutral").performClick()
+        rule.onNodeWithText("Bewertung zurücknehmen").performClick()
         rule.runOnIdle {
-            assertTrue(favorite)
             assertEquals(Preference.NONE, preference)
-            assertEquals(listOf(Preference.NONE), decisions)
+            assertEquals(listOf(Preference.FAVORITE, Preference.NONE), decisions)
             busy = true
         }
         rule.onNodeWithText("Gefällt").assertIsNotEnabled()
         rule.onNodeWithText("Nein").assertIsNotEnabled()
         rule.onNodeWithText("Favorit").assertIsNotEnabled()
+        rule.onNodeWithText("Bewertung zurücknehmen").assertIsNotEnabled()
     }
 
     @Test fun fixedHeaderAndRailLeaveARealViewportWithLongWarningsAndLargeType() {
@@ -144,7 +143,7 @@ class ProfileShellDeviceTest {
                             item(key = "hero") {
                                 ProfileMediaHero(emptyList(), presentation.heroHeight,
                                     actionsEnabled = false, isCurrent = { false },
-                                    selection = remember { ProfileMediaSelection() }, actionToken = null, compact = true)
+                                    selection = remember { ProfileMediaSelection() }, profile = null, compact = true)
                             }
                             item(key = "detail") { BasicText("Profilinhalt", Modifier.height(80.dp)) }
                         }
@@ -302,11 +301,16 @@ class ProfileShellDeviceTest {
                         var empty by remember { mutableStateOf(false) }
                         clear = { empty = true }
                         jump = { scope.launch { list.scrollToItem(2) } }
-                        val deck = SwipeDeckToken(null, 1)
-                        val context = SwipeControlsContext(deck, if (empty) null else SwipeCardToken(deck, 4, 1),
-                            if (empty) null else SwipeActionToken(null, 1, 4, 1, 11, 1,
-                                Preference.NONE, false, emptyList()),
-                            true, true, AvailabilityMode.All, true, true)
+                        val card = de.justify87.ladiesexplorer.core.DiscoveryCard(4, 1, "Fixture", "Ort",
+                            null, null, null, Preference.NONE, false, false, false, null).takeIf { !empty }
+                        val profile = ProfileReadModel(de.justify87.ladiesexplorer.core.NativeProfileProjection(
+                            de.justify87.ladiesexplorer.core.ProfileResponse(4, 11, "Fixture", "Ort", "", null, null, null),
+                            de.justify87.ladiesexplorer.core.ProfileIdentity(1, "ACTIVE", null, false, false, false, null),
+                            de.justify87.ladiesexplorer.core.PersonSummary(1, Preference.NONE, 1u),
+                            emptyList(), emptyList(), emptyList(),
+                        ), true).takeIf { !empty }
+                        val context = SwipeControlsContext(null, card, profile,
+                            true, true, AvailabilityMode.All, true)
                         ProfileShell(Modifier.size(360.dp, 600.dp), list, "hero", hasRail = true,
                             notices = emptyList(), noticeOwner = context,
                             header = { presentation, _, _ -> Text(if (presentation.identityInHeader) "B" else "A") },
@@ -336,7 +340,7 @@ class ProfileShellDeviceTest {
         rule.onNodeWithText("B").assertExists()
         rule.onNodeWithTag("rail-root").assertIsNotDisplayed()
         val density = rule.runOnIdle { pixelsPerDp }
-        val buttons = listOf("Rückgängig", "Nein", "Später", "Gefällt").map {
+        val buttons = listOf("Rückgängig", "Nein", "Überspringen", "Gefällt").map {
             rule.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         }
         buttons.forEach { bounds ->
@@ -345,10 +349,10 @@ class ProfileShellDeviceTest {
         }
         buttons.zipWithNext().forEach { (left, right) -> assertTrue(left.right <= right.left + 1f) }
         rule.onNodeWithText("Nein").performClick()
-        rule.onNode(hasText("Später") or hasContentDescription("Später")).performClick()
+        rule.onNode(hasText("Überspringen") or hasContentDescription("Überspringen")).performClick()
         rule.runOnIdle { clear() }
         rule.onNode(hasText("Nein") or hasContentDescription("Nein")).assertIsNotEnabled()
-        rule.onNode(hasText("Später") or hasContentDescription("Später")).assertIsNotEnabled()
+        rule.onNode(hasText("Überspringen") or hasContentDescription("Überspringen")).assertIsNotEnabled()
         rule.onNode(hasText("Gefällt") or hasContentDescription("Gefällt")).assertIsNotEnabled()
         rule.onNode(hasText("Rückgängig") or hasContentDescription("Rückgängig")).performClick()
         rule.runOnIdle { assertEquals(listOf("LIKE", "DISLIKE", "skip", "undo"), actions) }
@@ -364,7 +368,7 @@ class ProfileShellDeviceTest {
                             ProfileMediaItem("VIDEO", "https://example.invalid/video", null, 1u)),
                         height = 420.dp, actionsEnabled = false,
                         isCurrent = { false }, selection = selection,
-                        actionToken = null, compact = false,
+                        profile = null, compact = false,
                     )
                 }
             }

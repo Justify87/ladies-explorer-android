@@ -4,16 +4,20 @@ import de.justify87.ladiesexplorer.core.Preference
 
 /** Native CAS owns persistence; the admitted deck owns traversal. */
 internal suspend fun commitProfilePreference(
-    token: ProfileIdentityToken,
+    listingId: Long,
+    ownerId: Long,
+    expected: Preference,
     preference: Preference,
     write: suspend (Long, Preference?, Preference) -> Preference,
     visit: (SwipeStep) -> Unit,
+    fromSwipe: Boolean,
     presentation: SwipePresentation? = null,
+    runId: Long? = null,
 ) {
-    val previous = write(token.listingId, token.preference, preference)
-    if (token is SwipeActionToken && preference != Preference.NONE)
-        visit(SwipeStep(token.listingId, token.ownerId, previous, preference,
-            presentation = presentation?.takeIf { it.matches(token) }))
+    val previous = write(listingId, expected, preference)
+    if (fromSwipe && preference != Preference.NONE)
+        visit(SwipeStep(listingId, ownerId, previous, preference,
+            presentation = presentation?.takeIf { it.matches(listingId, ownerId, runId) }))
 }
 
 /** Change session only after native CAS or skip-owner validation succeeds. */

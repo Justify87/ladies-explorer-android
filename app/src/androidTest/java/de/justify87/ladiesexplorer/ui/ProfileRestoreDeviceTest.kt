@@ -54,14 +54,10 @@ class ProfileRestoreDeviceTest {
                 description = "Fixture ".repeat(120), postalCode = null, phoneDisplay = phone, publishedAt = null),
             ProfileIdentity(personId = 1, status = "ACTIVE", profileUrl = null,
                 personNew = false, listingNew = false, hasVideo = false, age = null),
-            PersonSummary(1, Preference.NONE, false, 1u),
+            PersonSummary(1, Preference.NONE, 1u),
             media,
             emptyList(), emptyList(),
         ), true,
-    )
-
-    private fun token(model: ProfileReadModel) = SwipeActionToken(
-        3, 1, model.profile.listingId, model.identity.personId, model.profile.snapshotId, model.revision, Preference.NONE, false, emptyList(),
     )
 
     private fun facts() = ProfileFacts(emptyList(),
@@ -79,14 +75,10 @@ class ProfileRestoreDeviceTest {
         var standalone by mutableStateOf(false)
         var admitted by mutableStateOf(true)
         val readers = reads { facts() }
-        fun currentToken(): ProfileIdentityToken = if (standalone)
-            DetailIdentityToken(1, model.profile.listingId, model.identity.personId, model.profile.snapshotId,
-                model.revision, model.person.preference, model.person.favorite, model.candidates)
-        else token(model)
         rule.setContent {
             LadiesTheme(darkTheme = standalone) {
-                ProfileFlow(rememberLazyListState(), model, "{}", currentToken().takeIf { admitted }, busy, emptyMap(), notes,
-                    isProfileCurrent = { admitted && it == currentToken() }, onConfirmIdentity = { _, _ -> },
+                ProfileFlow(rememberLazyListState(), model, "{}", model.takeIf { admitted }, busy, emptyMap(), notes,
+                    isProfileCurrent = { admitted && it == model }, onConfirmIdentity = { _, _ -> },
                     modifier = Modifier.fillMaxSize().testTag("compact-profile"), panelReads = readers) {
                     item(if (standalone) "media" else "hero") {
                         Text("Galerie", Modifier.height(72.dp))
@@ -149,7 +141,7 @@ class ProfileRestoreDeviceTest {
         rule.setContent {
             LadiesTheme(darkTheme = false) {
                 val list = rememberLazyListState()
-                ProfileFlow(list, model, "{}", model?.let(::token), false, emptyMap(), notes,
+                ProfileFlow(list, model, "{}", model, false, emptyMap(), notes,
                     { true }, { _, _ -> }, Modifier.fillMaxSize(), panelReads = reads { facts() },
                     onGallerySelection = { selected = it },
                     swipeRestore = receipt, swipeRunId = 3,
@@ -158,7 +150,7 @@ class ProfileRestoreDeviceTest {
                         ProfileMediaHero(model?.media.orEmpty(),
                             height = 180.dp, modifier = Modifier.testTag("restore-hero"), selection = mediaSelection,
                             projectionAvailable = model != null, preparing = model == null,
-                            actionToken = model?.let(::token),
+                            profile = model,
                             actionsEnabled = false, isCurrent = { false }, compact = true)
                     }
                 }
@@ -215,7 +207,7 @@ class ProfileRestoreDeviceTest {
             { PersonDetail(emptyList(), 0u, 0u, 0u, 0u) }, { _, _, _ -> emptyList() })
         rule.setContent {
             LadiesTheme(darkTheme = false) {
-                ProfileFlow(rememberLazyListState(), original, context, token(original), false,
+                ProfileFlow(rememberLazyListState(), original, context, original, false,
                     emptyMap(), notes, { true }, { _, _ -> },
                     Modifier.fillMaxWidth().height(320.dp).testTag("match-profile"), panelReads = readers) {
                     item("hero") { Text("Synthetic hero") }
@@ -285,7 +277,7 @@ class ProfileRestoreDeviceTest {
                 SideEffect { pixelsPerDp = fitted }
                 CompositionLocalProvider(LocalDensity provides Density(fitted, window.font)) {
                     LadiesTheme(darkTheme = window.dark) {
-                        ProfileFlow(rememberLazyListState(), original, "{}", token(original), false,
+                        ProfileFlow(rememberLazyListState(), original, "{}", original, false,
                             emptyMap(), notes, { true }, { _, _ -> },
                             Modifier.size(window.width.dp, window.height.dp).testTag("structured-profile"),
                             panelReads = readers) {
@@ -361,7 +353,7 @@ class ProfileRestoreDeviceTest {
                 capture = remember { SwipePresentationCapture() }
                 val scope = rememberCoroutineScope()
                 jump = { scope.launch { list.scrollToItem(0) } }
-                ProfileFlow(list, model, "{}", model?.let(::token), model == null, emptyMap(), notes,
+                ProfileFlow(list, model, "{}", model, model == null, emptyMap(), notes,
                     isProfileCurrent = { true }, onConfirmIdentity = { _, _ -> },
                     modifier = Modifier.size(300.dp, 300.dp), swipeRestore = receipt, swipeRunId = 3,
                     swipeCapture = capture, onSwipeRestoreConsumed = { consumed++; receipt = null },
@@ -408,7 +400,7 @@ class ProfileRestoreDeviceTest {
         val session = SwipeSession()
         val row = DiscoveryCard(listingId = 4, personId = 1, name = "Fixture", city = "Fixture",
             thumbnailUrl = null, localPath = null, description = null, preference = Preference.NONE,
-            favorite = false, hasVideo = false, hasAiContent = false, isPremium = false, age = null)
+            hasVideo = false, hasAiContent = false, isPremium = false, age = null)
         var native = Preference.NONE
         var writes = 0
         var model by mutableStateOf<ProfileReadModel?>(original)
@@ -437,9 +429,8 @@ class ProfileRestoreDeviceTest {
                 val holder = rememberSaveableStateHolder()
                 val scope = rememberCoroutineScope()
                 if (routeVisible) holder.SaveableStateProvider("swipe") {
-                    val deck = SwipeDeckToken(3, generation)
-                    val card = SwipeCardToken(deck, 4, 1).takeIf { cardVisible }
-                    val action = model?.let { token(it).copy(session = generation, preference = native) }
+                    val card = row.takeIf { cardVisible }
+                    val action = model?.let { it.copy(local = it.local.copy(person = it.person.copy(preference = native))) }
                     Column(Modifier.size(300.dp, 400.dp)) {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             if (cardVisible) {
@@ -464,8 +455,8 @@ class ProfileRestoreDeviceTest {
                             } else Text("Deck beendet")
                         }
                         Box(Modifier.fillMaxWidth().height(48.dp)) {
-                            val context = SwipeControlsContext(deck, card, action, true, true,
-                                AvailabilityMode.All, true, session.last != null)
+                            val context = SwipeControlsContext(3, card, action, true, true,
+                                AvailabilityMode.All, session.last != null)
                             SwipeDecisionControls(context, if (cardVisible) "Fixture" else null,
                                 onUndo = {
                                     scope.launch {
@@ -478,15 +469,21 @@ class ProfileRestoreDeviceTest {
                                 },
                                 onSkip = {
                                     val current = requireNotNull(card)
-                                    session.visit(SwipeStep(4, 1,
-                                        presentation = presentationForDecision(receipt, capture.read(), current)))
+                                    session.skip(current.listingId, current.personId,
+                                        presentation = presentationForDecision(receipt, capture.read(),
+                                            current.listingId, current.personId, 3))
                                     advance()
                                 },
                                 onChoose = { preference ->
                                     val current = requireNotNull(card)
-                                    val position = presentationForDecision(receipt, capture.read(), current)
+                                    val position = presentationForDecision(receipt, capture.read(),
+                                        current.listingId, current.personId, 3)
+                                    val activeProfile = requireNotNull(action)
                                     scope.launch {
-                                        commitProfilePreference(requireNotNull(action), preference, write, session::visit, position)
+                                        commitProfilePreference(activeProfile.profile.listingId,
+                                            activeProfile.identity.personId, activeProfile.person.preference,
+                                            preference, write, session::visit, fromSwipe = true,
+                                            presentation = position, runId = 3)
                                         advance()
                                     }
                                 })
@@ -517,7 +514,7 @@ class ProfileRestoreDeviceTest {
         rule.onNode(hasText("Rückgängig") or hasContentDescription("Rückgängig")).performClick()
         rule.runOnIdle { assertEquals(saved, receipt); assertNull(model) }
         // Skip must remain available with a failed/missing projection without replacing the receipt.
-        rule.onNode(hasText("Später") or hasContentDescription("Später")).performClick()
+        rule.onNode(hasText("Überspringen") or hasContentDescription("Überspringen")).performClick()
         rule.onNodeWithText("Deck beendet").assertExists()
         rule.onNode(hasText("Rückgängig") or hasContentDescription("Rückgängig")).performClick()
         rule.runOnIdle { assertEquals(saved, receipt); model = original }
@@ -556,7 +553,7 @@ class ProfileRestoreDeviceTest {
             MaterialTheme {
                 capture = remember { SwipePresentationCapture() }
                 listState = rememberLazyListState()
-                ProfileFlow(listState, original, "{}", token(original), false,
+                ProfileFlow(listState, original, "{}", original, false,
                     emptyMap(), notes, { true }, { _, _ -> }, Modifier.size(300.dp, 180.dp),
                     swipeRestore = receipt, swipeRunId = 3, swipeCapture = capture,
                     onSwipeRestoreConsumed = { receipt = null }, panelReads = readers) {

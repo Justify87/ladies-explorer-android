@@ -63,18 +63,18 @@ internal fun rememberProfileSections(): ProfileSections = rememberSaveable(
 @Composable
 private fun <R, V, D, S> recordPanel(
     editor: ProfileRecordEditor<R, V, D, S>?,
-    token: ProfileIdentityToken?,
+    profile: ProfileReadModel?,
     expanded: Boolean,
     busy: Boolean,
 ): ProfileRecordPanel<S>? {
-    val demanded = expanded || editor?.matchesContext(token) == true
-    DisposableEffect(editor, token, demanded, busy) {
-        onDispose { editor?.detach(token) }
+    val demanded = expanded || editor?.matchesContext(profile) == true
+    DisposableEffect(editor, profile, demanded, busy) {
+        onDispose { editor?.detach(profile) }
     }
-    LaunchedEffect(editor, token, demanded, busy, editor?.readRevision) {
-        if (demanded && !busy && token != null) editor?.load(token)
+    LaunchedEffect(editor, profile, demanded, busy, editor?.readRevision) {
+        if (demanded && !busy && profile != null) editor?.load(profile)
     }
-    return editor?.panel?.takeIf { it.token == token }
+    return editor?.panel?.takeIf { it.profile == profile }
 }
 
 @Composable
@@ -82,12 +82,12 @@ internal fun ProfileFlow(
     state: LazyListState,
     model: ProfileReadModel?,
     filters: String,
-    token: ProfileIdentityToken?,
+    profile: ProfileReadModel?,
     actionsBusy: Boolean,
     notes: Map<Long, NoteEditorState>,
     noteActions: NoteEditorActions,
-    isProfileCurrent: (ProfileIdentityToken) -> Boolean,
-    onConfirmIdentity: (ProfileIdentityToken, Long) -> Unit,
+    isProfileCurrent: (ProfileReadModel) -> Boolean,
+    onConfirmIdentity: (ProfileReadModel, Long) -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     paddedDetails: Boolean = false,
@@ -140,27 +140,27 @@ internal fun ProfileFlow(
         if (owner != null) lastOwner = owner
     }
     val panels = rememberProfilePanels(model, filters, panelReads, preparedPanels)
-    val busy = actionsBusy || token == null
-    val boundNotes = noteActions.boundTo(token, isProfileCurrent)
+    val busy = actionsBusy || profile == null
+    val boundNotes = noteActions.boundTo(profile, isProfileCurrent)
     val scope = rememberCoroutineScope()
     val noteDemand = remember(model?.profile?.listingId, owner, model?.profile?.snapshotId,
         model?.revision, scope) { ProfileNoteDemand(scope) }
     DisposableEffect(noteDemand) { onDispose { noteDemand.close() } }
     val noteExpanded = sections.expanded(ProfileSection.Notes)
-    LaunchedEffect(noteDemand, noteExpanded, token, busy) {
-        if (noteExpanded && !busy) noteDemand.request(token, false, isProfileCurrent, noteActions.load)
+    LaunchedEffect(noteDemand, noteExpanded, profile, busy) {
+        if (noteExpanded && !busy) noteDemand.request(profile, false, isProfileCurrent, noteActions.load)
     }
-    val encounterPanel = recordPanel(encounters, token, sections.expanded(ProfileSection.Encounters), busy)
-    val pricePanel = recordPanel(prices, token, sections.expanded(ProfileSection.Prices), busy)
+    val encounterPanel = recordPanel(encounters, profile, sections.expanded(ProfileSection.Encounters), busy)
+    val pricePanel = recordPanel(prices, profile, sections.expanded(ProfileSection.Prices), busy)
     ComparisonDialog(panels, active = !busy)
-    var confirmation by remember(token) { mutableStateOf<Long?>(null) }
-    val current = { token?.let(isProfileCurrent) == true }
+    var confirmation by remember(profile) { mutableStateOf<Long?>(null) }
+    val current = { profile?.let(isProfileCurrent) == true }
     val selected = confirmation
-    if (selected != null && token != null) {
+    if (selected != null && profile != null) {
         IdentityConfirmationDialog(selected, enabled = !busy,
             onConfirm = {
                 confirmation = null
-                if (!busy && current()) onConfirmIdentity(token, selected)
+                if (!busy && current()) onConfirmIdentity(profile, selected)
             },
             onDismiss = { confirmation = null })
     }
@@ -179,7 +179,7 @@ internal fun ProfileFlow(
             panels, sections, model.candidates, model.history, busy,
             notes[model.identity.personId] ?: NoteEditorState(), boundNotes,
             noteDemand = noteDemand,
-            onRetryNote = { if (!busy) noteDemand.request(token, true, isProfileCurrent, noteActions.load) },
+            onRetryNote = { if (!busy) noteDemand.request(profile, true, isProfileCurrent, noteActions.load) },
             encounters = encounters, encounterPanel = encounterPanel,
             onRetryEncounters = { panel -> scope.launch { encounters?.retry(panel) } },
             prices = prices, pricePanel = pricePanel,
@@ -198,7 +198,7 @@ internal fun ProfileFlow(
     val canRestore = restore.canRestore(swipeRestore)
     val terminal = restore.terminal(swipeRestore)
     val consume by rememberUpdatedState(onSwipeRestoreConsumed)
-    LaunchedEffect(swipeRestore, terminal, busy, token) {
+    LaunchedEffect(swipeRestore, terminal, busy, profile) {
         if (swipeRestore != null && terminal && !busy && current()) consume(swipeRestore)
     }
     val dependency = if (canRestore) scroll.dependency(rows) else null

@@ -45,8 +45,6 @@ internal val groupLabels = mapOf(
 private const val LOCAL_FILTER_TITLE = "Bilddarstellung und lokale Filter"
 private const val PHOTOS_ONLY_LABEL = "Nur mit Bildern"
 private const val VIDEO_ONLY_LABEL = "Nur mit Video"
-private const val HIDE_DISLIKES_LABEL = "Dislikes ausblenden"
-private const val HIDE_LIKES_LABEL = "Likes ausblenden"
 private const val UNSUPPORTED_LABEL = "Studio, FaceApp und Betriebsprofile: keine zuverlässigen nativen Klassifikationsdaten."
 private val imageModeLabels = listOf("ALL" to "Alle", "NATURAL" to "Ohne KI-Markierung", "AI" to "KI-markiert")
 
@@ -64,7 +62,7 @@ internal fun filterSectionExpanded(key: String, initiallyExpanded: Boolean, flip
 
 internal fun matchesLocalFilterQuery(query: String): Boolean =
     filterTextMatches(query, LOCAL_FILTER_TITLE, PHOTOS_ONLY_LABEL, VIDEO_ONLY_LABEL,
-        HIDE_DISLIKES_LABEL, HIDE_LIKES_LABEL, UNSUPPORTED_LABEL, "Fotos", "Natürlich", *imageModeLabels.map { it.second }.toTypedArray())
+        UNSUPPORTED_LABEL, "Fotos", *imageModeLabels.map { it.second }.toTypedArray())
 
 @Composable
 internal fun CompactFilterField(value: String, onChange: (String) -> Unit, label: String, enabled: Boolean = true) {
@@ -143,19 +141,6 @@ internal fun LazyListScope.searchFilterEditor(
             } }
         }
     }
-    val frequent = matchingFilterOptions(query, listOf("Häufige Filter", "Top 5"), state.frequentFilters) {
-        if (it.group == "category") categoryLabels[it.value] ?: it.value else it.value
-    }
-    if (frequent.isNotEmpty()) section("frequent", "Häufige Filter", initiallyExpanded = true) {
-        FilterChoices { frequent.forEach { filter ->
-            val category = filter.group == "category"
-            val selected = if (category) state.category == filter.value else filter.value in state.selectedFilters[filter.group].orEmpty()
-            FilterChoice(selected, enabled, if (category) categoryLabels[filter.value] ?: filter.value else filter.value) {
-                if (category) onCategory(if (selected) "" else filter.value)
-                else onToggleFilter(filter.group, filter.value)
-            }
-        } }
-    }
     val availability = matchingFilterOptions(query, listOf("Verfügbarkeit", "Geöffnet"), AvailabilityMode.entries) { it.label }
     if (availability.isNotEmpty()) section("availability", "Verfügbarkeit", initiallyExpanded = true) {
         FilterChoices { availability.forEach { mode ->
@@ -223,9 +208,7 @@ internal fun LazyListScope.searchFilterEditor(
     }
     if (matchesLocalFilterQuery(query)) section("local", LOCAL_FILTER_TITLE) {
         val all = filterTextMatches(query, LOCAL_FILTER_TITLE)
-        val modes = matchingFilterOptions(query, listOf(LOCAL_FILTER_TITLE, "Bilddarstellung"), imageModeLabels) {
-            if (it.first == "NATURAL") it.second + " Natürlich" else it.second
-        }
+        val modes = matchingFilterOptions(query, listOf(LOCAL_FILTER_TITLE, "Bilddarstellung"), imageModeLabels) { it.second }
         if (modes.isNotEmpty()) FilterChoices { modes.forEach { (mode, label) ->
             FilterChoice(state.local.imageMode.ifBlank { "ALL" } == mode, enabled, label) {
                 if (state.local.imageMode.ifBlank { "ALL" } != mode) onLocalVisibility(state.local.copy(imageMode = mode))
@@ -236,16 +219,6 @@ internal fun LazyListScope.searchFilterEditor(
         }
         if (all || filterTextMatches(query, VIDEO_ONLY_LABEL)) LocalFilterRow(VIDEO_ONLY_LABEL, state.local.videoOnly, enabled) {
             onLocalVisibility(state.local.copy(videoOnly = it))
-        }
-        if (all || filterTextMatches(query, HIDE_DISLIKES_LABEL) || filterTextMatches(query, HIDE_LIKES_LABEL)) {
-            Text("Suchbezogene Regeln; globale Ausblendungen gelten zusätzlich in Entdecken.",
-                style = MaterialTheme.typography.bodySmall)
-        }
-        if (all || filterTextMatches(query, HIDE_DISLIKES_LABEL)) LocalFilterRow(HIDE_DISLIKES_LABEL, state.local.hideDislikes, enabled) {
-            onLocalVisibility(state.local.copy(hideDislikes = it))
-        }
-        if (all || filterTextMatches(query, HIDE_LIKES_LABEL)) LocalFilterRow(HIDE_LIKES_LABEL, state.local.hideLikes, enabled) {
-            onLocalVisibility(state.local.copy(hideLikes = it))
         }
         if (all || filterTextMatches(query, UNSUPPORTED_LABEL)) Text(UNSUPPORTED_LABEL,
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

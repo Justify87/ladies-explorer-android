@@ -24,6 +24,8 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension, params};
 use thiserror::Error;
 
+pub use source::{SearchPageStep, SearchSession};
+
 uniffi::setup_scaffolding!();
 
 #[derive(Debug, Error, uniffi::Error)]
@@ -66,6 +68,7 @@ pub enum Preference {
     None,
     Like,
     Dislike,
+    Favorite,
 }
 
 impl Preference {
@@ -74,6 +77,7 @@ impl Preference {
             Self::None => "NONE",
             Self::Like => "LIKE",
             Self::Dislike => "DISLIKE",
+            Self::Favorite => "FAVORITE",
         }
     }
 
@@ -82,9 +86,35 @@ impl Preference {
             "NONE" => Ok(Self::None),
             "LIKE" => Ok(Self::Like),
             "DISLIKE" => Ok(Self::Dislike),
+            "FAVORITE" => Ok(Self::Favorite),
             _ => Err(CoreError::Storage(format!(
                 "Unknown preference value: {raw}"
             ))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DiscoveryVisibility {
+    Unrated,
+    LikedOrFavorite,
+    All,
+}
+
+impl DiscoveryVisibility {
+    pub(crate) fn allows_preference(self, preference: &str) -> bool {
+        match self {
+            Self::Unrated => preference == "NONE",
+            Self::LikedOrFavorite => matches!(preference, "LIKE" | "FAVORITE"),
+            Self::All => matches!(preference, "NONE" | "LIKE" | "FAVORITE"),
+        }
+    }
+
+    pub(crate) fn sql_predicate(self) -> &'static str {
+        match self {
+            Self::Unrated => "preference='NONE'",
+            Self::LikedOrFavorite => "preference IN ('LIKE','FAVORITE')",
+            Self::All => "preference IN ('NONE','LIKE','FAVORITE')",
         }
     }
 }
@@ -116,11 +146,10 @@ pub struct CoreStatus {
 pub struct PersonSummary {
     pub person_id: i64,
     pub preference: Preference,
-    pub favorite: bool,
     pub listing_count: u32,
 }
 
-type RawPerson = (i64, String, i64, u32);
+type RawPerson = (i64, String, u32);
 
 pub use discovery::{
     DiscoveryCard, DiscoveryCursor, DiscoveryPage, ProfileMediaItem, SavedPeopleWindow,
@@ -142,8 +171,8 @@ pub use saved_search::{
     LocalVisibility, SavedSearchCard, SavedSearchDefinition, SavedSearchDelta, SavedSearchInfo,
     SavedSearchWindow,
 };
-pub use source::filter::{FrequentFilter, SourceFilterCatalog, SourceFilterGroup};
-pub use source::{ProfileIdentity, ProfileResponse, SearchPreview, SearchRequest, SearchResponse};
+pub use source::filter::{SourceFilterCatalog, SourceFilterGroup};
+pub use source::{ProfileIdentity, ProfileResponse, SearchRequest, SearchResponse};
 
 /// One coherent local read for both swipe and standalone profiles.
 #[derive(Debug, Clone, uniffi::Record)]
@@ -158,7 +187,7 @@ pub struct NativeProfileProjection {
 
 #[derive(uniffi::Object)]
 pub struct LadiesCore {
-    db: Mutex<Connection>,
+    db: Arc<Mutex<Connection>>,
     diagnostics: Arc<diagnostics::Diagnostics>,
     recorder: Arc<http_capture::HttpRecorder>,
     source_session: source::SourceSession,
@@ -197,7 +226,7 @@ impl LadiesCore {
             source::SourceSession::new(Arc::clone(&diagnostics), Arc::clone(&recorder))?;
         let media_http = media::HttpFetcher::new(Arc::clone(&recorder))?;
         Ok(Arc::new(Self {
-            db: Mutex::new(db),
+            db: Arc::new(Mutex::new(db)),
             diagnostics,
             recorder,
             source_session,
@@ -266,14 +295,18 @@ impl LadiesCore {
             .map_err(|e| CoreError::Storage(format!("HAR export failed: {e}")))
     }
 
-    pub fn preview_source(
+    pub fn start_search_session(
         &self,
         query: SearchRequest,
-        control: Arc<RequestControl>,
-    ) -> Result<SearchPreview, CoreError> {
-        self.diagnostics.timed("SEARCH", "preview_source", || {
-            source::preview(self, query, &control)
-        })
+        local: LocalVisibility,
+        saved_search_id: Option<String>,
+    ) -> Result<Arc<SearchSession>, CoreError> {
+        Ok(source::start_search_session(
+            self,
+            query,
+            local,
+            saved_search_id,
+        ))
     }
 
     pub fn search_source(
@@ -296,8 +329,9 @@ impl LadiesCore {
         &self,
         run_id: i64,
         local: LocalVisibility,
+        visibility: DiscoveryVisibility,
     ) -> Result<Vec<DiscoveryCard>, CoreError> {
-        discovery::active_search_cards(self, run_id, &local)
+        discovery::active_search_cards(self, run_id, &local, visibility)
     }
 
     pub fn load_swipe_profile(
@@ -472,8 +506,9 @@ impl LadiesCore {
         &self,
         limit: u32,
         cursor: Option<DiscoveryCursor>,
+        visibility: DiscoveryVisibility,
     ) -> Result<DiscoveryPage, CoreError> {
-        discovery::page(self, limit, cursor)
+        discovery::page(self, limit, cursor, visibility)
     }
 
     pub fn saved_status_targets(&self) -> Result<Vec<i64>, CoreError> {
@@ -496,6 +531,10 @@ impl LadiesCore {
         recent_limit: u32,
     ) -> Result<SavedPeopleWindow, CoreError> {
         discovery::saved_window(self, kind, sort, regular_limit, recent_limit)
+    }
+
+    pub fn acknowledge_favorites(&self) -> Result<(), CoreError> {
+        discovery::acknowledge_favorites(self)
     }
 
     pub fn map_overview(
@@ -546,20 +585,16 @@ impl LadiesCore {
         source::profile_identity(self, listing_id)
     }
 
-    pub fn frequent_filters(&self) -> Result<Vec<FrequentFilter>, CoreError> {
-        source::filter::frequent(self)
+    pub fn load_last_search(&self) -> Result<Option<SavedSearchDefinition>, CoreError> {
+        saved_search::load_last(self)
     }
 
-    pub fn load_default_search(&self) -> Result<Option<SavedSearchDefinition>, CoreError> {
-        saved_search::load_default(self)
-    }
-
-    pub fn save_default_search(
+    pub fn save_last_search(
         &self,
         request: SearchRequest,
         local: LocalVisibility,
     ) -> Result<SavedSearchDefinition, CoreError> {
-        saved_search::save_default(self, request, local)
+        saved_search::save_last(self, request, local)
     }
 
     pub fn save_search_definition(
@@ -694,20 +729,6 @@ impl LadiesCore {
         Ok(before)
     }
 
-    pub fn set_listing_favorite(&self, listing_id: i64, favorite: bool) -> Result<(), CoreError> {
-        let db = self.connection()?;
-        let changed = db.execute(
-            "UPDATE person_user_state SET favorite=?1,
-             updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-             WHERE person_id=(SELECT person_id FROM listings WHERE listing_id=?2)",
-            params![favorite, listing_id],
-        )?;
-        if changed != 1 {
-            return Err(CoreError::ListingNotFound(listing_id));
-        }
-        Ok(())
-    }
-
     pub fn set_preference(&self, person_id: i64, preference: Preference) -> Result<(), CoreError> {
         let db = self.connection()?;
         let changed = db.execute(
@@ -721,24 +742,10 @@ impl LadiesCore {
         }
         Ok(())
     }
-
-    pub fn set_favorite(&self, person_id: i64, favorite: bool) -> Result<(), CoreError> {
-        let db = self.connection()?;
-        let changed = db.execute(
-            "UPDATE person_user_state
-             SET favorite = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-             WHERE person_id = ?2",
-            params![favorite, person_id],
-        )?;
-        if changed == 0 {
-            return Err(CoreError::PersonNotFound(person_id));
-        }
-        Ok(())
-    }
 }
 
 const PERSON_QUERY_BY_ID: &str = r#"
-SELECT p.person_id, s.preference, s.favorite,
+SELECT p.person_id, s.preference,
        (SELECT COUNT(*) FROM listings l WHERE l.person_id = p.person_id)
 FROM persons p
 JOIN person_user_state s ON s.person_id = p.person_id
@@ -753,7 +760,7 @@ fn person_from(db: &Connection, person_id: i64) -> Result<Option<PersonSummary>,
 }
 
 fn parse_person_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawPerson> {
-    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
 }
 
 impl TryFrom<RawPerson> for PersonSummary {
@@ -763,8 +770,7 @@ impl TryFrom<RawPerson> for PersonSummary {
         Ok(Self {
             person_id: row.0,
             preference: Preference::from_db(&row.1)?,
-            favorite: row.2 != 0,
-            listing_count: row.3,
+            listing_count: row.2,
         })
     }
 }
@@ -827,18 +833,32 @@ mod tests {
     }
 
     #[test]
-    fn listing_favorite_writes_canonical_owner_and_rejects_unknown_listing() {
+    fn listing_preference_writes_canonical_owner_and_rejects_unknown_listing() {
         let core = memory_core();
         let owner = core.create_person(None).unwrap();
         let listing = core
-            .add_listing(owner, None, "LADIES".into(), "favorite".into(), None)
+            .add_listing(owner, None, "LADIES".into(), "rating".into(), None)
             .unwrap();
-        core.set_listing_favorite(listing, true).unwrap();
-        assert!(core.get_person(owner).unwrap().unwrap().favorite);
-        core.set_listing_favorite(listing, false).unwrap();
-        assert!(!core.get_person(owner).unwrap().unwrap().favorite);
+        assert_eq!(
+            core.set_swipe_preference(listing, Preference::Favorite)
+                .unwrap(),
+            Preference::None
+        );
+        assert_eq!(
+            core.get_person(owner).unwrap().unwrap().preference,
+            Preference::Favorite
+        );
+        assert_eq!(
+            core.set_swipe_preference(listing, Preference::None)
+                .unwrap(),
+            Preference::Favorite
+        );
+        assert_eq!(
+            core.get_person(owner).unwrap().unwrap().preference,
+            Preference::None
+        );
         assert!(matches!(
-            core.set_listing_favorite(999, true),
+            core.set_swipe_preference(999, Preference::Favorite),
             Err(CoreError::ListingNotFound(999))
         ));
     }
@@ -880,7 +900,7 @@ mod tests {
     fn missing_person_reads_and_writes_are_rejected_consistently() {
         let core = memory_core();
         assert!(matches!(
-            core.set_favorite(999, true),
+            core.set_preference(999, Preference::Favorite),
             Err(CoreError::PersonNotFound(999))
         ));
         assert!(core.get_person(999).unwrap().is_none());
@@ -901,13 +921,16 @@ mod tests {
             listing = core
                 .add_listing(id, None, "LADIES".into(), "persisted".into(), None)
                 .unwrap();
-            core.set_favorite(id, true).unwrap();
+            core.set_preference(id, Preference::Favorite).unwrap();
             core.save_person_note(listing, id, Some("Local note".into()))
                 .unwrap();
         }
         let again = LadiesCore::new(path).unwrap();
         assert_eq!(again.status().unwrap().schema_version, schema::VERSION);
-        assert!(again.get_person(id).unwrap().unwrap().favorite);
+        assert_eq!(
+            again.get_person(id).unwrap().unwrap().preference,
+            Preference::Favorite
+        );
         assert_eq!(
             again.person_note(listing, id).unwrap().as_deref(),
             Some("Local note")
@@ -1032,12 +1055,11 @@ mod swipe_preference_tests {
         let listing = core
             .add_listing(person, None, "LADIES".into(), "swipe-fixture".into(), None)
             .unwrap();
-        core.set_preference(person, Preference::Dislike).unwrap();
-        core.set_favorite(person, true).unwrap();
+        core.set_preference(person, Preference::Favorite).unwrap();
         assert_eq!(
             core.set_swipe_preference(listing, Preference::Like)
                 .unwrap(),
-            Preference::Dislike
+            Preference::Favorite
         );
         assert!(matches!(
             core.undo_swipe_preference(listing, Preference::None, Preference::Dislike),
@@ -1048,21 +1070,20 @@ mod swipe_preference_tests {
             core.get_person(person).unwrap().unwrap().preference,
             Preference::Like
         );
-        core.undo_swipe_preference(listing, Preference::Like, Preference::Dislike)
+        core.undo_swipe_preference(listing, Preference::Like, Preference::Favorite)
             .unwrap();
         let person = core.get_person(person).unwrap().unwrap();
-        assert_eq!(person.preference, Preference::Dislike);
-        assert!(person.favorite);
+        assert_eq!(person.preference, Preference::Favorite);
     }
 
     #[test]
-    fn explicit_none_and_standalone_preference_preserve_favorite_and_note() {
+    fn explicit_none_and_standalone_preference_preserve_note() {
         let core = LadiesCore::new(":memory:".into()).unwrap();
         let person = core.create_person(None).unwrap();
         let listing = core
             .add_listing(person, None, "LADIES".into(), "none-fixture".into(), None)
             .unwrap();
-        core.set_favorite(person, true).unwrap();
+        core.set_preference(person, Preference::Favorite).unwrap();
         core.save_person_note(listing, person, Some("Fixture note".into()))
             .unwrap();
         core.set_preference(person, Preference::Like).unwrap();
@@ -1076,15 +1097,9 @@ mod swipe_preference_tests {
         core.set_preference(person, Preference::None).unwrap();
         let state = core.get_person(person).unwrap().unwrap();
         assert_eq!(state.preference, Preference::None);
-        assert!(state.favorite);
         assert_eq!(
             core.person_note(listing, person).unwrap().as_deref(),
             Some("Fixture note")
-        );
-        core.set_favorite(person, false).unwrap();
-        assert_eq!(
-            core.get_person(person).unwrap().unwrap().preference,
-            Preference::None
         );
     }
 }

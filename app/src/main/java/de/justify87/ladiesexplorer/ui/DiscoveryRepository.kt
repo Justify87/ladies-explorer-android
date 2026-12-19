@@ -9,14 +9,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
  */
 class DiscoveryRepository(private val core: CoreStore) {
     val discover = MutableStateFlow(initialDiscover())
-    val search = MutableStateFlow(SearchUiState(defaultReady = false))
+    val search = MutableStateFlow(SearchUiState(lastSearchReady = false))
 
     fun reset() {
         discover.value = initialDiscover()
-        search.value = SearchUiState(defaultReady = false)
+        search.value = SearchUiState(lastSearchReady = false)
     }
 
     private fun initialDiscover() = DiscoverUiState(
-        replayLikes = core.replayLikes(), globalVisibility = core.globalResultVisibility(),
+        visibility = core.discoveryVisibility(),
     )
 }

@@ -5,7 +5,6 @@ import de.justify87.ladiesexplorer.core.DiscoveryCursor
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -16,8 +15,11 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -29,7 +31,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -81,7 +82,7 @@ internal fun DiscoveryGridScreen(
             cards.forEach { add(gridAnchorKey(it.listingId)) }
             if (showPage) add("more")
         }
-        val presentationContext = Triple(search.response?.searchRunId, discovery.globalVisibility, search.activeProjectionPending)
+        val presentationContext = Triple(search.response?.searchRunId, discovery.visibility, search.activeProjectionPending)
         val membershipUnknown = search.activeProjectionError != null || (discovery.error != null && cards.isEmpty())
         val listState = remember(presentationContext, membershipUnknown) {
             val (index, offset) = gridRestorePosition(keys, anchorKey, anchorIndex, anchorOffset)
@@ -207,6 +208,7 @@ private fun GridUndoButton(enabled: Boolean, onUndo: () -> Unit) {
 }
 
 internal fun gridPreferenceLabel(preference: Preference): String = when (preference) {
+    Preference.FAVORITE -> "Favorit"
     Preference.LIKE -> "Gefällt"
     Preference.NONE -> "Unbewertet"
     Preference.DISLIKE -> "Gefällt nicht"
@@ -241,14 +243,15 @@ internal fun ProfileGridCard(
             contentDescription = name.ifBlank { "Inserat" }
             stateDescription = gridPreferenceLabel(preference)
             if (enabled) customActions = listOf(
+                CustomAccessibilityAction("Favorit") { onDecision(Preference.FAVORITE); true },
                 CustomAccessibilityAction("Gefällt") { onDecision(Preference.LIKE); true },
                 CustomAccessibilityAction("Gefällt nicht") { onDecision(Preference.DISLIKE); true },
-                CustomAccessibilityAction("Bewertung entfernen") { onDecision(Preference.NONE); true },
             )
         }
         GridCardContent(name, age, null, thumbnailUrl, localPath, enabled, onOpen,
             Modifier.then(hit.photo), preference, shift, drag,
-            decisionOwner = decisionOwner, interaction = Modifier.then(hit.previous).then(actions))
+            decisionOwner = decisionOwner, interaction = Modifier.then(hit.previous).then(actions),
+            onDecision = onDecision)
     }
 }
 
@@ -258,6 +261,7 @@ private fun GridCardContent(
     enabled: Boolean, onOpen: () -> Unit, modifier: Modifier, preference: Preference? = null,
     shift: Float = 0f, drag: Float = 0f,
     decisionOwner: Any? = null, interaction: Modifier = Modifier,
+    onDecision: ((Preference) -> Unit)? = null,
 ) {
     val largeText = LocalDensity.current.fontScale >= 1.5f
     Box(
@@ -273,7 +277,7 @@ private fun GridCardContent(
             if (preference == Preference.DISLIKE)
                 Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = .28f)))
             age?.takeIf { it.isNotBlank() }?.let {
-                Text(it, modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+                Text(it, modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
                     .background(Color.Black.copy(alpha = .78f), MaterialTheme.shapes.small).padding(horizontal = 7.dp, vertical = 3.dp),
                     color = Color.White, style = MaterialTheme.typography.bodySmall)
             }
@@ -288,6 +292,25 @@ private fun GridCardContent(
             key(decisionOwner) {
                 Box(Modifier.matchParentSize().then(interaction).shellFocus()
                     .clickable(enabled = enabled, onClickLabel = "$name öffnen", onClick = onOpen))
+                if (onDecision != null) {
+                    Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly) {
+                        GridDecisionButton(Icons.Default.Close, "Nein",
+                            selected = preference == Preference.DISLIKE, enabled = enabled,
+                            container = MaterialTheme.colorScheme.errorContainer,
+                            content = MaterialTheme.colorScheme.onErrorContainer) { onDecision(Preference.DISLIKE) }
+                        GridDecisionButton(
+                            if (preference == Preference.LIKE) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            "Gefällt", selected = preference == Preference.LIKE, enabled = enabled,
+                            container = MaterialTheme.colorScheme.tertiaryContainer,
+                            content = MaterialTheme.colorScheme.onTertiaryContainer) { onDecision(Preference.LIKE) }
+                        GridDecisionButton(
+                            if (preference == Preference.FAVORITE) Icons.Default.Star else Icons.Default.StarBorder,
+                            "Favorit", selected = preference == Preference.FAVORITE, enabled = enabled,
+                            container = MaterialTheme.colorScheme.primaryContainer,
+                            content = MaterialTheme.colorScheme.onPrimaryContainer) { onDecision(Preference.FAVORITE) }
+                    }
+                }
             }
         } else {
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(
@@ -310,17 +333,40 @@ private fun GridCardContent(
 }
 
 @Composable
-private fun GridPreferenceIcon(preference: Preference, modifier: Modifier) {
-    val liked = preference == Preference.LIKE
-    val foreground = if (liked) MaterialTheme.colorScheme.onPrimaryContainer else Color(0xFFD1D5DB)
-    Box(modifier.size(30.dp).background(
-        if (liked) MaterialTheme.colorScheme.primaryContainer else Color.Black.copy(alpha = .82f), CircleShape),
-        contentAlignment = Alignment.Center) {
-        Icon(if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-            contentDescription = null, tint = foreground, modifier = Modifier.size(18.dp))
-        if (preference == Preference.DISLIKE) Canvas(Modifier.size(18.dp)) {
-            drawLine(Color.White, Offset(size.width * .12f, size.height * .12f),
-                Offset(size.width * .88f, size.height * .88f), strokeWidth = 2.dp.toPx())
+private fun GridDecisionButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    container: Color,
+    content: Color,
+    onClick: () -> Unit,
+) {
+    IconButton(onClick = onClick, enabled = enabled,
+        modifier = Modifier.size(ShellMetrics.touch).shellFocus()) {
+        Box(Modifier.size(32.dp).background(
+            if (selected) container else Color.Black.copy(alpha = .76f), CircleShape),
+            contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = label, modifier = Modifier.size(18.dp),
+                tint = if (selected) content else Color.White)
         }
+    }
+}
+
+@Composable
+private fun GridPreferenceIcon(preference: Preference, modifier: Modifier) {
+    val (background, foreground, icon) = when (preference) {
+        Preference.FAVORITE -> Triple(MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.onPrimaryContainer, Icons.Default.Star)
+        Preference.LIKE -> Triple(MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer, Icons.Default.Favorite)
+        Preference.DISLIKE -> Triple(MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer, Icons.Default.Close)
+        Preference.NONE -> Triple(Color.Black.copy(alpha = .82f),
+            Color(0xFFD1D5DB), Icons.Default.FavoriteBorder)
+    }
+    Box(modifier.size(30.dp).background(background, CircleShape),
+        contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = null, tint = foreground, modifier = Modifier.size(18.dp))
     }
 }

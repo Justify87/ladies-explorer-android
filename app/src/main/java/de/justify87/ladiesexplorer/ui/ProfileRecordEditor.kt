@@ -16,14 +16,14 @@ import kotlinx.coroutines.CancellationException
 import java.time.ZoneId
 
 internal data class ProfileRecordPanel<S>(
-    val token: ProfileIdentityToken,
+    val profile: ProfileReadModel,
     val snapshot: S? = null,
     val error: String? = null,
 )
 
 internal data class ProfileRecordEdit<R, D>(
     val id: Long,
-    val token: ProfileIdentityToken,
+    val profile: ProfileReadModel,
     val expected: R?,
     val draft: D,
     val zone: ZoneId,
@@ -35,7 +35,7 @@ internal data class ProfileRecordEdit<R, D>(
 
 /** Presentation state only; Rust remains the authority for every write. */
 internal open class ProfileRecordEditor<R, V, D, S>(
-    private val current: (ProfileIdentityToken) -> Boolean,
+    private val current: (ProfileReadModel) -> Boolean,
     private val read: suspend (Long, Long) -> S,
     private val rows: (S) -> List<R>,
     private val newDraft: (R?, ZoneId) -> D,
@@ -54,46 +54,47 @@ internal open class ProfileRecordEditor<R, V, D, S>(
     private var nextId = 0L
     private var committedOwner: Long? = null
 
-    suspend fun load(token: ProfileIdentityToken) {
-        if (!current(token)) return
-        val pending = ProfileRecordPanel<S>(token)
+    suspend fun load(profile: ProfileReadModel) {
+        if (!current(profile)) return
+        val pending = ProfileRecordPanel<S>(profile)
+        val ownerId = profile.identity.personId
         panel = pending
         try {
-            val snapshot = read(token.listingId, token.ownerId)
-            if (panel === pending && current(token)) {
+            val snapshot = read(profile.profile.listingId, ownerId)
+            if (panel === pending && current(profile)) {
                 panel = pending.copy(snapshot = snapshot)
-                if (committedOwner == token.ownerId) committedOwner = null
+                if (committedOwner == ownerId) committedOwner = null
             }
         } catch (cancel: CancellationException) {
             if (panel === pending) panel = null
             throw cancel
         } catch (_: Exception) {
-            if (panel === pending && current(token)) {
-                panel = pending.copy(error = if (committedOwner == token.ownerId)
+            if (panel === pending && current(profile)) {
+                panel = pending.copy(error = if (committedOwner == ownerId)
                     "Änderung gespeichert; $readLabel konnten nicht neu geladen werden."
                     else "$readLabel konnten nicht geladen werden.")
             }
         }
     }
 
-    fun detach(token: ProfileIdentityToken?) {
-        if (panel?.token == token) panel = null
+    fun detach(profile: ProfileReadModel?) {
+        if (panel?.profile == profile) panel = null
     }
 
     suspend fun retry(rendered: ProfileRecordPanel<S>) {
-        if (panel === rendered && rendered.error != null) load(rendered.token)
+        if (panel === rendered && rendered.error != null) load(rendered.profile)
     }
 
     fun begin(rendered: ProfileRecordPanel<S>, row: R? = null, deleting: Boolean = false) {
-        if (edit != null || !canBegin() || panel !== rendered || rendered.snapshot == null || !current(rendered.token) ||
+        if (edit != null || !canBegin() || panel !== rendered || rendered.snapshot == null || !current(rendered.profile) ||
             (row != null && row !in rows(rendered.snapshot)) || (deleting && row == null)) return
         val zone = ZoneId.systemDefault()
-        edit = ProfileRecordEdit<R, D>(++nextId, rendered.token, row, newDraft(row, zone), zone, deleting)
+        edit = ProfileRecordEdit<R, D>(++nextId, rendered.profile, row, newDraft(row, zone), zone, deleting)
     }
 
     fun canEdit(rendered: ProfileRecordEdit<R, D>): Boolean =
-        edit?.id == rendered.id && edit?.token == rendered.token && edit?.writing == false &&
-            panel?.token == rendered.token && current(rendered.token)
+        edit?.id == rendered.id && edit?.profile == rendered.profile && edit?.writing == false &&
+            panel?.profile == rendered.profile && current(rendered.profile)
 
     fun change(rendered: ProfileRecordEdit<R, D>, transform: (D) -> D) {
         val active = edit ?: return
@@ -102,21 +103,22 @@ internal open class ProfileRecordEditor<R, V, D, S>(
     }
 
     // A resumed profile must explicitly reauthorize a retained draft; never replace its CAS snapshot.
-    fun matchesContext(token: ProfileIdentityToken?): Boolean {
-        val original = edit?.token ?: return false
-        return token != null && token::class == original::class &&
-            token.listingId == original.listingId && token.ownerId == original.ownerId
+    fun matchesContext(profile: ProfileReadModel?): Boolean {
+        val original = edit?.profile ?: return false
+        return profile != null &&
+            profile.profile.listingId == original.profile.listingId &&
+            profile.identity.personId == original.identity.personId
     }
 
     fun canResume(rendered: ProfileRecordEdit<R, D>): Boolean {
-        val token = panel?.token ?: return false
-        return edit === rendered && !rendered.writing && !rendered.discardRequested && !current(rendered.token) &&
-            token != rendered.token && matchesContext(token) &&
-            current(token)
+        val profile = panel?.profile ?: return false
+        return edit === rendered && !rendered.writing && !rendered.discardRequested && !current(rendered.profile) &&
+            profile != rendered.profile && matchesContext(profile) &&
+            current(profile)
     }
 
     fun resume(rendered: ProfileRecordEdit<R, D>) {
-        if (canResume(rendered)) edit = rendered.copy(token = checkNotNull(panel).token)
+        if (canResume(rendered)) edit = rendered.copy(profile = checkNotNull(panel).profile)
     }
 
     fun requestDismiss(rendered: ProfileRecordEdit<R, D>) {
@@ -151,13 +153,13 @@ internal open class ProfileRecordEditor<R, V, D, S>(
 
     fun committed(writing: ProfileRecordEdit<R, D>) {
         if (edit !== writing) return
-        invalidateAfterCommit(writing.token.ownerId)
+        invalidateAfterCommit(writing.profile.identity.personId)
         edit = null
     }
 
     fun invalidateAfterCommit(ownerId: Long) {
         committedOwner = ownerId
-        if (panel?.token?.ownerId == ownerId) panel = null
+        if (panel?.profile?.identity?.personId == ownerId) panel = null
         readRevision++
     }
 

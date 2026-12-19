@@ -243,7 +243,7 @@ internal fun ProfileMediaHero(
     isCurrent: () -> Boolean,
     selection: ProfileMediaSelection,
     projectionAvailable: Boolean = true,
-    actionToken: ProfileIdentityToken?,
+    profile: ProfileReadModel? = null,
     compact: Boolean,
     onSwipe: ((Preference) -> Unit)? = null,
     touchGate: ProfileTouchGate? = null,
@@ -251,7 +251,7 @@ internal fun ProfileMediaHero(
     onSwipeDrag: (Float) -> Unit = {},
     playbackVisible: Boolean = true,
     galleryNavigationEnabled: Boolean = true,
-    favorite: Boolean? = null,
+    preference: Preference? = null,
     onFavorite: (() -> Unit)? = null,
     onVisual: (HeroVisual?) -> Unit = {},
     preparedMedia: Map<String, PreparedMedium> = emptyMap(),
@@ -259,7 +259,7 @@ internal fun ProfileMediaHero(
     onMediaRecovered: (String) -> Unit = {},
     mediaRevision: Any? = null,
     videoPlaybackEnabled: Boolean = actionsEnabled,
-    presentationOwner: Any? = actionToken?.let { it.listingId to it.ownerId },
+    presentationOwner: Any? = profile?.let { it.profile.listingId to it.identity.personId },
 ) {
     val index = selection.resolve(media, projectionAvailable)
     LaunchedEffect(media, index, projectionAvailable) {
@@ -294,22 +294,25 @@ internal fun ProfileMediaHero(
                 translationX = offset
                 rotationZ = if (viewport.width > 0) (offset / viewport.width * 12f).coerceIn(-12f, 12f) else 0f
             }
-            val favoriteControl: @Composable BoxScope.(HeroMediaGeometry) -> Unit = { geometry ->
-                val favoriteOrigin = with(density) {
+            val starControl: @Composable BoxScope.(HeroMediaGeometry) -> Unit = { geometry ->
+                val starOrigin = with(density) {
                     geometry.favoriteOrigin(ShellMetrics.touch.roundToPx(), 6.dp.roundToPx())
                 }
-                // Last sibling owns the exact bookmark hit rectangle; the parent gesture resolver
+                // Last sibling owns the exact star hit rectangle; the parent gesture resolver
                 // excludes the same measured child, not an entire strip of the gallery.
-                if (favorite != null) key(actionToken) {
-                    IconButton(onClick = { if (actionsEnabled && isCurrent()) onFavorite?.invoke() },
-                        enabled = actionsEnabled && onFavorite != null,
-                        modifier = Modifier.align(Alignment.TopStart).absoluteOffset { favoriteOrigin }
+                if (preference != null && onFavorite != null) key(profile) {
+                    val isFav = preference == Preference.FAVORITE
+                    IconButton(onClick = { if (actionsEnabled && isCurrent()) onFavorite.invoke() },
+                        enabled = actionsEnabled,
+                        modifier = Modifier.align(Alignment.TopStart).absoluteOffset { starOrigin }
                             .size(ShellMetrics.touch).then(hit.exclusive).shellFocus()) {
-                        Box(Modifier.size(34.dp).background(Color.Black.copy(alpha = .78f), MaterialTheme.shapes.small),
+                        Box(Modifier.size(34.dp).background(
+                            if (isFav) MaterialTheme.colorScheme.primaryContainer else Color.Black.copy(alpha = .78f),
+                            MaterialTheme.shapes.small),
                             contentAlignment = Alignment.Center) {
-                            Icon(if (favorite) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                                contentDescription = if (favorite) "Favorit entfernen" else "Als Favorit speichern",
-                                tint = Color.White)
+                            Icon(if (isFav) Icons.Default.Star else Icons.Default.StarBorder,
+                                contentDescription = if (isFav) "Favorit entfernen" else "Als Favorit speichern",
+                                tint = if (isFav) MaterialTheme.colorScheme.onPrimaryContainer else Color.White)
                         }
                     }
                 }
@@ -333,7 +336,7 @@ internal fun ProfileMediaHero(
                             ImageFeedbackContent(feedback)
                         }
                     }
-                    favoriteControl(geometry)
+                    starControl(geometry)
                 }
                 "VIDEO" -> BoxWithConstraints(Modifier.fillMaxSize().then(hit.photo)) {
                     val geometry = heroMediaGeometry(viewport, videoSize, allowCrop = false)
@@ -359,13 +362,13 @@ internal fun ProfileMediaHero(
                             GalleryTargets(side, hit, gestureOwner, previous, next,
                                 { selection.select(media, index - 1) }, { selection.select(media, index + 1) })
                         })
-                    favoriteControl(geometry)
+                    starControl(geometry)
                 }
                 else -> Box(Modifier.fillMaxSize().then(hit.photo), contentAlignment = Alignment.Center) {
                     SideEffect { onVisual(null) }
                     if (preparing) CircularProgressIndicator(Modifier.size(28.dp))
                     else Text("Keine Medien verfügbar")
-                    favoriteControl(heroMediaGeometry(viewport, IntSize.Zero))
+                    starControl(heroMediaGeometry(viewport, IntSize.Zero))
                 }
             }
             if (displayedDrag != 0f) Surface(Modifier.align(Alignment.TopCenter).padding(8.dp),
@@ -412,25 +415,31 @@ internal fun ProfileImageDialog(item: ProfileMediaItem, onDismiss: () -> Unit) {
 internal fun ProfileActionRail(
     person: PersonSummary,
     busy: Boolean,
-    onFavorite: () -> Unit,
     onPreference: (Preference) -> Unit,
 ) {
+    val isFav = person.preference == Preference.FAVORITE
     FlowRow(horizontalArrangement = Arrangement.spacedBy(ShellMetrics.small), verticalArrangement = Arrangement.spacedBy(ShellMetrics.gap)) {
+        FilterChip(selected = person.preference == Preference.DISLIKE, enabled = !busy,
+            modifier = Modifier.heightIn(min = ShellMetrics.touch),
+            onClick = { onPreference(toggledProfilePreference(person.preference, Preference.DISLIKE)) },
+            label = { Text("Nein") }, leadingIcon = { Icon(Icons.Default.Close, null) })
         FilterChip(selected = person.preference == Preference.LIKE, enabled = !busy,
             modifier = Modifier.heightIn(min = ShellMetrics.touch),
             onClick = { onPreference(toggledProfilePreference(person.preference, Preference.LIKE)) },
             label = { Text("Gefällt") }, leadingIcon = { Icon(Icons.Default.Favorite, null) })
-        FilterChip(selected = person.favorite, enabled = !busy,
+        FilterChip(selected = isFav, enabled = !busy,
             modifier = Modifier.heightIn(min = ShellMetrics.touch),
-            onClick = { onFavorite() }, label = { Text("Favorit") },
-            leadingIcon = { Icon(if (person.favorite) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, null) })
-        FilterChip(selected = person.preference == Preference.DISLIKE, enabled = !busy,
-            modifier = Modifier.heightIn(min = ShellMetrics.touch),
-            onClick = { onPreference(toggledProfilePreference(person.preference, Preference.DISLIKE)) },
-            label = { Text("Nein") })
+            onClick = { onPreference(toggledProfilePreference(person.preference, Preference.FAVORITE)) },
+            label = { Text("Favorit") },
+            colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ),
+            leadingIcon = { Icon(if (isFav) Icons.Default.Star else Icons.Default.StarBorder, null) })
         FilterChip(selected = person.preference == Preference.NONE, enabled = !busy && person.preference != Preference.NONE,
             modifier = Modifier.heightIn(min = ShellMetrics.touch),
-            onClick = { onPreference(Preference.NONE) }, label = { Text("Neutral") })
+            onClick = { onPreference(Preference.NONE) }, label = { Text("Bewertung zurücknehmen") })
     }
 }
 

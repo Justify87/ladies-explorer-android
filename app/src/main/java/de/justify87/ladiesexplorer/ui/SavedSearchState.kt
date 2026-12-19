@@ -13,6 +13,8 @@ internal enum class SavedOperation { Refresh, Editor, Results, Write, Check, Can
 internal enum class SavedDialogKind { Create, Rename, Delete }
 internal data class SavedDialog(val kind: SavedDialogKind, val id: String?, val name: String, val draft: SearchDraft? = null)
 internal enum class SearchPane { Filters, SavedList, SavedEditor, SavedResults }
+
+private fun SearchPane.showsSavedList() = this == SearchPane.SavedList || this == SearchPane.Filters
 internal data class SavedResultWindow(
     val id: String,
     val cards: List<SavedSearchCard> = emptyList(),
@@ -159,7 +161,7 @@ internal class SavedSearchController(
         val result = s.result
         if (result != null) {
             if (s.resultDirty) readWindow(result.id, limits[result.id] ?: 100u)
-        } else if (s.pane == SearchPane.SavedList && overviewDirty) {
+        } else if (s.pane.showsSavedList() && overviewDirty) {
             operation(SavedOperation.Refresh, clearError = false) { reload() }
         }
     }
@@ -194,7 +196,7 @@ internal class SavedSearchController(
     private fun listActionable(): Boolean {
         val s = state.value
         return visible && canOperate() && !s.busy && s.listAvailable &&
-            s.pane == SearchPane.SavedList && s.dialog == null
+            s.pane.showsSavedList() && s.dialog == null
     }
 
     fun openEditor(info: SavedSearchInfo) {
@@ -202,7 +204,7 @@ internal class SavedSearchController(
         val id = info.searchId
         val ticket = ++session
         val stillCurrent = {
-            ticket == session && visible && canOperate() && state.value.pane == SearchPane.SavedList
+            ticket == session && visible && canOperate() && state.value.pane.showsSavedList()
         }
         operation(SavedOperation.Editor) {
             val draft = try {
@@ -263,7 +265,7 @@ internal class SavedSearchController(
 
     private fun activeDialog(): SavedDialog? {
         val s = state.value
-        return s.dialog?.takeIf { visible && !s.busy && canOperate() && s.pane == SearchPane.SavedList }
+        return s.dialog?.takeIf { visible && !s.busy && canOperate() && s.pane.showsSavedList() }
     }
 
     fun dialogName(name: String) {
@@ -303,7 +305,7 @@ internal class SavedSearchController(
         if (s.busy || !canOperate() || !visible || s.dialog != null) return
         val window = s.result
         if (!fromResults) {
-            if (s.pane != SearchPane.SavedList) return
+            if (!s.pane.showsSavedList()) return
         } else if (s.pane != SearchPane.SavedResults || window == null || window.id != id ||
             !window.ready || s.resultDirty) return
 

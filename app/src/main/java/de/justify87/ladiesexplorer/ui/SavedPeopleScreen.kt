@@ -8,9 +8,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -39,12 +39,12 @@ internal fun SavedPeopleScreen(
     onSort: (SavedPersonSort) -> Unit,
     onRefresh: () -> Unit,
     onProfile: (SavedPersonRow) -> Unit,
-    onFavorite: (SavedPersonRow) -> Unit,
     onPreference: (SavedPersonRow, Preference) -> Unit,
     onLoadMore: (Boolean) -> Unit,
     onCheckAll: () -> Unit,
     onCheckSingle: (SavedPersonRow) -> Unit,
     onCancelCheck: () -> Unit,
+    onAcknowledgeFavorites: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scrollMemory = rememberSaveableStateHolder()
@@ -156,11 +156,24 @@ internal fun SavedPeopleScreen(
                 }
                 if (recent != null && recent.rows.isNotEmpty()) {
                     item(key = "recent-header") {
-                        Text("Neu & geändert", style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("Neu & geändert", style = MaterialTheme.typography.titleMedium)
+                            TextButton(
+                                onClick = onAcknowledgeFavorites,
+                                enabled = enabled,
+                                modifier = Modifier.heightIn(min = ShellMetrics.touch),
+                            ) {
+                                Text("Gelesen")
+                            }
+                        }
                     }
                     items(if (expanded) recent.rows else recent.rows.take(3), key = { it.personId }) { row ->
                         SavedPersonCard(row,
-                            enabled, onProfile, onFavorite, onPreference, onCheckSingle)
+                            enabled, onProfile, onPreference, onCheckSingle)
                     }
                     if (recent.sectionTotal > 3u) item(key = "recent-toggle") {
                         TextButton(onClick = { expanded = !expanded }) {
@@ -179,7 +192,7 @@ internal fun SavedPeopleScreen(
                 }
                 items(page.rows, key = { it.personId }) { row ->
                     SavedPersonCard(row,
-                        enabled, onProfile, onFavorite, onPreference, onCheckSingle)
+                        enabled, onProfile, onPreference, onCheckSingle)
                 }
                 if (state.savedLoadingMore) item { CircularProgressIndicator() }
                 else if (page.hasMore) item {
@@ -211,7 +224,6 @@ private fun SavedPersonCard(
     row: SavedPersonRow,
     enabled: Boolean,
     onProfile: (SavedPersonRow) -> Unit,
-    onFavorite: (SavedPersonRow) -> Unit,
     onPreference: (SavedPersonRow, Preference) -> Unit,
     onCheckSingle: (SavedPersonRow) -> Unit,
 ) {
@@ -252,10 +264,11 @@ private fun SavedPersonCard(
                 }
             }
             Column(horizontalAlignment = Alignment.End) {
-                IconButton(onClick = { onFavorite(row) }, enabled = enabled) {
-                    Icon(if (row.favorite) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                        contentDescription = if (row.favorite) "Favorit entfernen" else "Favorit hinzufügen",
-                        tint = if (row.favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                val isFav = row.preference == Preference.FAVORITE
+                IconButton(onClick = { onPreference(row, if (isFav) Preference.LIKE else Preference.FAVORITE) }, enabled = enabled) {
+                    Icon(if (isFav) Icons.Default.Star else Icons.Default.StarBorder,
+                        contentDescription = if (isFav) "Favorit entfernen" else "Favorit hinzufügen",
+                        tint = if (isFav) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Box {
                     IconButton(onClick = { menu = true }, enabled = enabled) {
@@ -266,8 +279,8 @@ private fun SavedPersonCard(
                             text = { Text("Status prüfen") },
                             onClick = { menu = false; onCheckSingle(row) },
                         )
-                        listOf(Preference.LIKE to "Gefällt", Preference.DISLIKE to "Nein",
-                            Preference.NONE to "Entscheidung entfernen").forEach { (target, title) ->
+                        listOf(Preference.FAVORITE to "Favorit", Preference.LIKE to "Gefällt",
+                            Preference.DISLIKE to "Nein", Preference.NONE to "Bewertung zurücknehmen").forEach { (target, title) ->
                             DropdownMenuItem(text = { Text(title) }, enabled = row.preference != target,
                                 onClick = { menu = false; onPreference(row, target) })
                         }

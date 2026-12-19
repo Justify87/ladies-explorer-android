@@ -54,51 +54,15 @@ Aktiver Plan nach [AGENTS §1](../AGENTS.md#1-work-order--und-sitzungsregeln-ver
 
 | Meilenstein | WOs | Ergebnis |
 | --- | --- | --- |
-| M3 Kernflows | 07–11 | Bewerten, Sichtbarkeit, Suche, Neuigkeiten |
 | M4 Beobachten und Profil | 12–14 | Hintergrundprüfung, Profil, Zusammenführen |
 | M5 Karte | 15–16 | Nähe, Häufungen |
 | M6 Einstellungen und Feinschliff | 17–20 | flache Einstellungen, Speicher, Fehler, Design-Durchgang |
 
-Abhängigkeiten: Alle UI-WOs ab WO-07 setzen M2 voraus. WO-07 → WO-08. WO-09 → WO-10. WO-11 → WO-12. WO-15 → WO-16. WO-17 → WO-18. WO-20 zuletzt.
+Abhängigkeiten: Alle UI-WOs ab WO-12 setzen M3 voraus. WO-15 → WO-16. WO-17 → WO-18. WO-20 zuletzt.
 
 ## 4. Work Orders
 
 Gemeinsame Grenzen aller WOs: keine realen Quellzugriffe in Tests, keine privaten Daten in Git, keine abgeschwächten Assertions/Timeouts; neue Abhängigkeiten nur, wo der WO sie nennt. Lesebudget nach [AGENTS §2](../AGENTS.md#2-kontext-und-delegation-verbindlich). UI-WOs gestalten jeden berührten Bildschirm gleich nach dem Designsystem aus DESIGN (WO-01); WO-20 gleicht nur Reste an. Rückgabe < 150 Wörter: Status, Commit-SHA, geänderte Pfade, Befunde.
-
-### WO-07 — Bewertung: Nein / Gefällt / Favorit, Überspringen (M3)
-
-- **Ziel:** Drei Bewertungen plus Überspringen; Favorit ist die Stufe über Gefällt; Neutral nur als „Bewertung zurücknehmen“ im Profil (F07, F08, E3, E7).
-- **Bereiche:** `rust/ladies-core/src/schema.rs` (Migration), `discovery.rs`, `lib.rs`; `ui/SwipeProfile.kt`, `ui/DiscoveryScreen.kt`, `ui/DiscoveryGridScreen.kt`, `ui/SwipeDeckState.kt`, Profilaktionen.
-- **Auftrag:** Präferenz als ein Wert `none|dislike|like|favorite`; Schema-Migration: bisher Favorit → `favorite` (auch bei Dislike), sonst Präferenz übernehmen. „Später“ und seinen Sitzungszustand entfernen, „Überspringen“ bewertet nicht. Swipe: links Nein, rechts Gefällt, Favorit-Knopf; Grid-Aktionen gleich. Entfernt zugleich die Swipe-/Profil-Tokens `SwipeDeckToken`, `SwipeActionToken`, `ProfileIdentityToken`, `DetailIdentityToken`, die WO-05 bewusst stehen ließ.
-- **Abnahme:** Rust-Test der Migration (alle vier Ausgangskombinationen) und der Präferenzwerte grün; JVM-Test Deck (Überspringen, Undo) grün.
-
-### WO-08 — Eine Sichtbarkeitssteuerung im Entdecken (M3)
-
-- **Ziel:** Genau eine Stelle „Zeige: Unbewertete · mit Gefällt/Favorit · Alle“ im Entdecken-Kopf (F09).
-- **Bereiche:** `ui/DiscoveryChrome.kt`, `ui/DiscoveryState.kt`, `ui/SearchFilterEditor.kt`, Einstellungen (globale Ausblendung, Replay-Likes), Rust-Filter in `discovery.rs`.
-- **Auftrag:** Lokalen Suchfilter „Likes ausblenden“, globale Einstellung und „Likes erneut zeigen“ entfernen; Auswahl wird gespeichert und gilt für Swipe, Grid und Karte. Dislikes immer ausgeblendet.
-- **Abnahme:** Rust- oder JVM-Test der drei Modi grün; keine weiteren Ausblendschalter (`rg -n 'hideLiked|replayLikes'` leer).
-
-### WO-09 — Suche vereinfachen und „Meine Suchen“ (M3)
-
-- **Ziel:** Filter einstellen → Suchen; letzte Suche ist Start beim nächsten Öffnen; Top 5 und gespeicherte Suchen bilden eine Liste „Meine Suchen“ (F04, F06).
-- **Bereiche:** `ui/SearchScreen.kt`, `ui/SearchState.kt`, `ui/SearchFilterEditor.kt`, `ui/SavedSearchScreen.kt`, `ui/SavedSearchState.kt`, `rust/ladies-core/src/saved_search.rs`, `source/filter.rs`, `source/filter_catalog.json` (nur Beschriftung).
-- **Auftrag:** Entwurf/Vorschau-Count/„Als Standard speichern“ entfernen; Suchknopf ohne Zahl (optional „ca. N“ nur wenn exakt aus Quelle bekannt). Zuletzt ausgeführte Filter automatisch persistieren. „Meine Suchen“: speichern, umbenennen, löschen, mit einem Tipp ausführen; Top-5-Speicher entfällt (Migration: Top-5-Einträge werden gespeicherte Suchen). NATURAL sichtbar als „Ohne KI-Markierung“.
-- **Abnahme:** Rust-Test Migration Top 5 → gespeicherte Suchen und Persistenz letzte Suche; JVM-Test Suchablauf grün.
-
-### WO-10 — Ergebnisse nach der ersten Seite zeigen (M3)
-
-- **Ziel:** Entdecken öffnet nach Seite 1; weitere Seiten laden im Hintergrund mit Fortschritt „Seite x von y“ (F05).
-- **Bereiche:** `rust/ladies-core/src/source/network.rs`, `source/storage.rs`, `lib.rs` (Seitenfortschritt als Callback oder Abfrage), `ui/SearchState.kt` bzw. Such-ViewModel, `ui/DiscoveryChrome.kt`.
-- **Auftrag:** Seitenweise persistieren und Ergebnismenge nach jeder Seite erweitern, ohne Reihenfolge bereits gesehener Karten zu ändern; Pause zwischen Seiten (350 ms) und Seitengrenze bleiben; Abbruch behält geladene Seiten als Teilresultat mit sichtbarem Hinweis.
-- **Abnahme:** Rust-Test mit synthetischen Seiten (Fortschritt, stabile Reihenfolge, Abbruch nach Seite 2); JVM-Test Navigation nach Seite 1 grün.
-
-### WO-11 — Neuigkeiten „seit deinem letzten Besuch“ (M3)
-
-- **Ziel:** „Neu & geändert“ zeigt alles seit der letzten ausdrücklichen Quittierung statt fester 36 h (F15).
-- **Bereiche:** `rust/ladies-core/src/saved_search.rs`, `history.rs`, Gespeichert-Oberfläche.
-- **Auftrag:** Zeitfenster durch gespeicherten Quittierungszeitpunkt je gespeicherter Suche/Favoritenliste ersetzen; Erstnutzung: letzte 7 Tage. Quittierung bleibt ausdrücklich.
-- **Abnahme:** Rust-Test: Änderung nach 3 Tagen ohne Besuch erscheint; nach Quittierung nicht mehr.
 
 ### WO-12 — Hintergrundprüfung mit Benachrichtigung (M4)
 

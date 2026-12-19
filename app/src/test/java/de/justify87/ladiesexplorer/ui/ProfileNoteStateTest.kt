@@ -73,27 +73,25 @@ class ProfileNoteStateTest {
     }
 
     @Test(timeout = 15_000) fun noteCallbacksCannotRetargetAfterRenderedContextChanges() = runBlocking {
-        val state = DiscoverUiState(cards = listOf(fixtureCard(4L, 1L)), loading = false)
-        val token = requireNotNull(state.swipeToken(fixtureSwipe()))
-        var active: ProfileIdentityToken? = token
+        val profile = fixtureSwipe()
+        var active: ProfileReadModel? = profile
         val calls = mutableListOf<String>()
         val raw = NoteEditorActions(
             load = { listing, owner -> calls += "load:$listing:$owner" },
             edit = { listing, owner, text -> calls += "edit:$listing:$owner:$text" },
         )
-        val bound = raw.boundTo(token) { it == active }
+        val bound = raw.boundTo(profile) { it == active }
         bound.load(4L, 1L)
         bound.edit(4L, 1L, "draft")
         bound.edit(99L, 1L, "wrong listing")
         bound.edit(4L, 2L, "wrong owner")
-        active = token.copy(projectionRevision = token.projectionRevision + 1)
+        active = profile.copy(revision = profile.revision + 1)
         bound.edit(4L, 1L, "late")
         assertEquals(listOf("load:4:1", "edit:4:1:draft"), calls)
     }
 
     @Test(timeout = 15_000) fun openedNoteCoalescesDemandAndRetryDoesNotDependOnLazyItem() = runBlocking {
-        val state = DiscoverUiState(cards = listOf(fixtureCard(4L, 1L)), loading = false)
-        val token = requireNotNull(state.swipeToken(fixtureSwipe()))
+        val profile = fixtureSwipe()
         var current = true
         var reads = 0
         val started = CompletableDeferred<Unit>()
@@ -105,19 +103,19 @@ class ProfileNoteStateTest {
             reads++
             if (reads == 2) { started.complete(Unit); finish.awaitSignal() }
         }
-        demand.request(token, false, { current }, load)
-        demand.request(token, false, { current }, load)
+        demand.request(profile, false, { current }, load)
+        demand.request(profile, false, { current }, load)
         assertEquals(1, reads)
-        demand.request(token, true, { current }, load)
+        demand.request(profile, true, { current }, load)
         started.awaitSignal()
-        demand.request(token, false, { current }, load)
-        demand.request(token, true, { current }, load)
+        demand.request(profile, false, { current }, load)
+        demand.request(profile, true, { current }, load)
         assertEquals(ProfileNoteDemand.Status.Loading, demand.status)
         finish.complete(Unit)
         coroutineContext[Job]!!.children.toList().forEach { it.join() }
         assertEquals(ProfileNoteDemand.Status.Settled, demand.status)
         current = false
-        demand.request(token, true, { current }, load)
+        demand.request(profile, true, { current }, load)
         assertEquals(2, reads)
         demand.close()
     }

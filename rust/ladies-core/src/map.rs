@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 
-use crate::{CoreError, LadiesCore, RequestControl};
+use crate::{CoreError, LadiesCore, Preference, RequestControl};
 
 const DATA_VERSION: &str = "geonames-3a94317a6192e7e576c078538dfe665048d42edf";
 const BACKFILL_BATCH: usize = 64;
@@ -20,7 +20,7 @@ pub struct MapProfile {
     pub latitude: f64,
     pub longitude: f64,
     pub precision: String,
-    pub favorite: bool,
+    pub preference: Preference,
     pub thumbnail_url: Option<String>,
 }
 
@@ -360,7 +360,7 @@ struct Candidate {
     name: String,
     city: String,
     evidence: Evidence,
-    favorite: bool,
+    preference: Preference,
     thumbnail_url: Option<String>,
 }
 
@@ -376,7 +376,7 @@ fn candidates(
                      ELSE COALESCE(NULLIF(s.name,''),NULLIF(r.name,''),NULLIF(p.display_name,''),'Inserat') END,
                 CASE WHEN ?2 IS NOT NULL THEN COALESCE(r.city,'')
                      ELSE COALESCE(NULLIF(s.city,''),NULLIF(r.city,''),'') END,
-                s.city,s.postal_code,u.favorite,
+                s.city,s.postal_code,u.preference,
                 CASE WHEN ?2 IS NOT NULL THEN r.thumbnail_url ELSE COALESCE(
                     (SELECT m.remote_url FROM snapshot_media m
                      WHERE m.snapshot_id=l.current_snapshot_id AND m.kind='IMAGE'
@@ -394,7 +394,9 @@ fn candidates(
          WHERE (?2 IS NULL OR r.search_result_id IS NOT NULL)
          ORDER BY CAST(requested.key AS INTEGER)",
     )?;
-    let rows = statement.query_map(params![ids, run_id], |row| {
+    let mut rows = statement.query(params![ids, run_id])?;
+    let mut people = Vec::new();
+    while let Some(row) = rows.next()? {
         let city: String = row.get(3)?;
         let snapshot_city: Option<String> = row.get(4)?;
         let snapshot_postal: Option<String> = row.get(5)?;
@@ -403,17 +405,17 @@ fn candidates(
         } else {
             Evidence::from_observations(&city, snapshot_city.as_deref(), snapshot_postal.as_deref())
         };
-        Ok(Candidate {
+        let raw_preference: String = row.get(6)?;
+        people.push(Candidate {
             listing_id: row.get(0)?,
             person_id: row.get(1)?,
             name: row.get(2)?,
             city,
             evidence,
-            favorite: row.get::<_, i64>(6)? != 0,
+            preference: Preference::from_db(&raw_preference)?,
             thumbnail_url: row.get(7)?,
-        })
-    })?;
-    let people = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        });
+    }
     if people.len() != listing_ids.len() {
         return Err(CoreError::InvalidInput(
             "Kartenmitgliedschaft hat sich geändert".into(),
@@ -487,7 +489,7 @@ pub(crate) fn overview(
             latitude: location.latitude,
             longitude: location.longitude,
             precision: location.precision,
-            favorite: person.favorite,
+            preference: person.preference,
             thumbnail_url: person.thumbnail_url,
         });
     }

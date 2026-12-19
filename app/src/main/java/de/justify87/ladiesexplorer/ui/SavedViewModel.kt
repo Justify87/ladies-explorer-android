@@ -42,6 +42,13 @@ class SavedViewModel(private val c: DiscoveryController) : ViewModel() {
 
     internal fun refreshRenderedSavedPeople() = c.refreshDiscovery()
 
+    internal fun acknowledgeFavorites() {
+        if (!discoveryIdle(_discoverState.value, _searchUiState.value)) return
+        c.mutateDiscovery("Neuigkeiten konnten nicht als gelesen markiert werden", write = {
+            core.acknowledgeFavorites()
+        }, refreshProfileWindow = false)
+    }
+
     internal fun loadMoreSavedPeople(recent: Boolean) {
         val state = _discoverState.value
         val page = (if (recent) state.savedRecent else state.savedPage)
@@ -140,15 +147,6 @@ class SavedViewModel(private val c: DiscoveryController) : ViewModel() {
             val listing = row.card?.listingId
             if (listing != null) core.setSwipePreference(listing, row.preference, preference)
             else core.setPersonPreference(row.personId, preference)
-        })
-    }
-
-    internal fun toggleFavorite(row: SavedPersonRow) {
-        if (!discoveryIdle(_discoverState.value, _searchUiState.value)) return
-        c.mutateDiscovery("Favorit konnte nicht geändert werden", write = {
-            val listing = row.card?.listingId
-            if (listing != null) core.setListingFavorite(listing, !row.favorite)
-            else core.setPersonFavorite(row.personId, !row.favorite)
         }, afterWrite = { map.refresh() }, recoverWriteFailure = { map.refresh() })
     }
 

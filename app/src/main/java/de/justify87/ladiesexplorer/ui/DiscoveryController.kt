@@ -30,17 +30,17 @@ class DiscoveryController(
 
     internal var discoveryEpoch = 0L
     internal var swipeVisible = false
-    internal var renderedSwipe: SwipeActionToken? = null
+    internal var renderedSwipe: ProfileReadModel? = null
     internal var localWindow = 0
     internal val savedWindows = SavedWindowMemory()
-    internal val swipeSession = SwipeSession().apply { replayLikes = core.replayLikes() }
+    internal val swipeSession = SwipeSession()
 
     internal val map = MapController(core, discovery, scope) { refreshDiscovery() }
 
     internal val savedSearch = SavedSearchController(
         scope = scope,
         store = SavedSearchStore(core),
-        canOperate = { !hasProfileEditor && _searchUiState.value.defaultReady && !_searchUiState.value.defaultSaving && !_searchUiState.value.loading && !home.state.value.loading && !_discoverState.value.busy && !_searchUiState.value.profileOpen },
+        canOperate = { !hasProfileEditor && _searchUiState.value.lastSearchReady && !_searchUiState.value.isSearching && !home.state.value.loading && !_discoverState.value.busy && !_searchUiState.value.profileOpen },
         ordinaryDraft = { SearchDraft.from(_searchUiState.value) },
         onSourceFinished = { onSourceSearchFinished() },
     )
@@ -70,24 +70,24 @@ class DiscoveryController(
         }
     }
 
-    internal fun publishRenderedSwipe(token: SwipeActionToken?) {
-        renderedSwipe = token?.takeIf {
-            swipeVisible && currentSwipeActionCard(_discoverState.value, _searchUiState.value.loading, it) != null &&
+    internal fun publishRenderedSwipe(profile: ProfileReadModel?) {
+        renderedSwipe = profile?.takeIf {
+            swipeVisible && currentSwipeProfileCard(_discoverState.value, _searchUiState.value.loading, it) != null &&
                 !_searchUiState.value.profileOpen
         }
     }
 
-    internal fun admittedSwipe(token: SwipeActionToken): DiscoveryCard? =
-        if (!swipeVisible || renderedSwipe != token || _searchUiState.value.profileOpen) null
-        else currentSwipeActionCard(_discoverState.value, _searchUiState.value.loading, token)
+    internal fun admittedSwipe(profile: ProfileReadModel): DiscoveryCard? =
+        if (!swipeVisible || renderedSwipe != profile || _searchUiState.value.profileOpen) null
+        else currentSwipeProfileCard(_discoverState.value, _searchUiState.value.loading, profile)
 
-    internal fun admittedDeck(token: SwipeDeckToken): Boolean =
+    internal fun admittedDeck(): Boolean =
         !hasProfileEditor && swipeVisible && !_searchUiState.value.profileOpen &&
-            currentSwipeDeck(_discoverState.value, _searchUiState.value.loading, token)
+            !_discoverState.value.busy && !_discoverState.value.loading && !_searchUiState.value.loading
 
-    internal fun admittedTraversal(token: SwipeCardToken): DiscoveryCard? =
-        if (!admittedDeck(token.deck)) null
-        else currentSwipeTraversalCard(_discoverState.value, _searchUiState.value.loading, token)
+    internal fun admittedTraversal(listingId: Long, ownerId: Long): DiscoveryCard? =
+        if (!admittedDeck()) null
+        else _discoverState.value.cards.firstOrNull()?.takeIf { it.listingId == listingId && it.personId == ownerId }
 
     internal fun invalidateSwipeProfilesLocally(strictListing: Long? = null) {
         renderedSwipe = null
@@ -111,13 +111,14 @@ class DiscoveryController(
 
     internal suspend fun discoveryPage(): DiscoveryProjection {
         val active = _searchUiState.value.response
+        val visibility = _discoverState.value.visibility
         if (active == null) {
             return DiscoveryProjection(null, emptyList(), readDiscoveryWindow(localWindow) { cursor ->
-                core.discoveryCards(cursor = cursor)
-            })
+                core.discoveryCards(cursor = cursor, visibility = visibility)
+            }, visibility)
         }
-        val visible = core.activeSearchCards(active.searchRunId, _discoverState.value.globalVisibility.effective(active.local))
-        return DiscoveryProjection(active.searchRunId, visible, DiscoveryPage(visible, null))
+        val visible = core.activeSearchCards(active.searchRunId, active.local, visibility)
+        return DiscoveryProjection(active.searchRunId, visible, DiscoveryPage(visible, null), visibility)
     }
 
     internal suspend fun savedPage(): SavedPeopleWindow {

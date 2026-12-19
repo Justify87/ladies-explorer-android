@@ -28,7 +28,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import de.justify87.ladiesexplorer.core.CaptureMode
-import de.justify87.ladiesexplorer.core.GlobalResultVisibility
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -80,11 +79,15 @@ fun LadiesApp(
     )) { mutableStateOf(ShellRoute()) }
     val stateHolder = rememberSaveableStateHolder()
     val searchStateHolder = rememberSaveableStateHolder()
+    var lastDiscoveryEvent by rememberSaveable { mutableStateOf(search.openDiscoveryEvent) }
     var lastPresentedRun by rememberSaveable { mutableStateOf(search.response?.searchRunId) }
-    LaunchedEffect(search.response?.searchRunId) {
+    LaunchedEffect(search.openDiscoveryEvent, search.response?.searchRunId) {
         val run = search.response?.searchRunId
-        if (run != null && run != lastPresentedRun) {
-            lastPresentedRun = run
+        val eventChanged = search.openDiscoveryEvent != lastDiscoveryEvent
+        val runChanged = run != null && run != lastPresentedRun
+        if (eventChanged || runChanged) {
+            lastDiscoveryEvent = search.openDiscoveryEvent
+            if (run != null) lastPresentedRun = run
             if (!search.profileOpen && (route.root == RootDestination.Search || route.root == RootDestination.Discover)) {
                 route = route.select(if (route.root == RootDestination.Discover) route.discovery
                     else if (route.discovery == DiscoverMode.Grid) DiscoverMode.Grid else DiscoverMode.Swipe)
@@ -153,6 +156,7 @@ fun LadiesApp(
                 discoverVm.setLocationPreparationActive(false)
                 savedVm.cancelSavedStatus()
                 searchVm.savedSearch.cancelCheck()
+                searchVm.cancelActiveSearch()
             }
         }
         lifecycle.addObserver(observer)
@@ -175,7 +179,6 @@ fun LadiesApp(
         profileTouchGate.invalidate()
         if (swipeShell) discoverVm.controller.setSwipeVisible(false)
         discoverVm.setProfileActionSurface(ProfileActionSurface.NONE)
-        searchVm.clearPreview()
         route = route.select(destination)
         // The explicit entry read also consumes any pending overview invalidation.
         if (destination == RootDestination.Search && saved.result == null) searchVm.refreshSearchDefinitions()
@@ -283,13 +286,13 @@ fun LadiesApp(
                     }
                     if (route.root == RootDestination.Discover && route.discovery != DiscoverMode.Swipe) {
                         AvailabilityQuickChoice(search.headerAvailability(),
-                            discoveryIdle(discovery, search) && search.defaultReady && !search.defaultSaving &&
+                            discoveryIdle(discovery, search) && !search.isSearching && search.lastSearchReady &&
                                 !home.loading && !saved.busy,
                             null, searchVm::runDiscoveryAvailability)
                     }
                     if (route.root == RootDestination.Search && pane == SearchPane.Filters) {
                         ShellIconButton(onClick = { searchVm.savedSearch.open() },
-                            enabled = !search.loading && !saved.blockingNavigation && !home.loading && !discovery.busy) {
+                            enabled = !search.isSearching && !saved.blockingNavigation && !home.loading && !discovery.busy) {
                             BadgedBox(badge = { if (saved.searches.any { it.unreadNewResults }) Badge() }) {
                                 Icon(Icons.Default.Bookmarks, contentDescription = if (saved.searches.any { it.unreadNewResults })
                                     "Gespeicherte Suchen, neue Ergebnisse" else "Gespeicherte Suchen")
@@ -317,13 +320,20 @@ fun LadiesApp(
                     notes = notes,
                     noteActions = profileVm.noteActions,
                     encounters = profileVm.encounters, prices = profileVm.prices,
-                    onFavorite = profileVm::toggleProfileFavorite,
-                    onPreference = profileVm::chooseProfilePreference,
-                    isProfileCurrent = profileVm::isProfileActionCurrent,
-                    onConfirmIdentity = profileVm::confirmIdentity,
+                    onPreference = { profile, preference ->
+                        profileVm.chooseDetailPreference(profile, renderedProfileSession, preference)
+                    },
+                    isProfileCurrent = { profile ->
+                        profileVm.isDetailProfileCurrent(profile, renderedProfileSession)
+                    },
+                    onConfirmIdentity = { profile, target ->
+                        profileVm.confirmDetailIdentity(profile, renderedProfileSession, target)
+                    },
                     onCancelArchive = profileVm::cancelMediaArchive,
                     onRetryProfile = { renderedRetryAction?.let(profileVm::retryProfileProjection) },
-                    onRefreshProfile = profileVm::refreshStandaloneProfile,
+                    onRefreshProfile = { profile ->
+                        profileVm.refreshStandaloneProfile(profile, renderedProfileSession)
+                    },
                     onBack = { profileVm.closeProfile(renderedProfileSession) },
                     actionsBusy = discovery.busy,
                     touchGate = profileTouchGate,
@@ -355,23 +365,23 @@ fun LadiesApp(
                                         route = route.select(mode)
                                     }
                                 },
-                                availabilityEnabled = !search.loading && !home.loading && !discovery.busy && !saved.busy,
+                                availabilityEnabled = !search.isSearching && !home.loading && !discovery.busy && !saved.busy,
                                 onAvailability = searchVm::runSwipeAvailability,
                                 onCancelSearch = searchVm::cancelActiveSearch,
                                 onRefresh = discoverVm::refreshSwipe,
                                 onReset = discoverVm::resetSwipe,
                                 onUndo = discoverVm::undoSwipe,
                                 onSwipeRestoreConsumed = discoverVm::consumeSwipePresentation,
-                                onReplayLikes = discoverVm::setReplayLikes,
+                                visibilityEnabled = !home.loading && discoveryIdle(discovery, search),
+                                onVisibility = discoverVm::setDiscoveryVisibility,
                                 onSkip = discoverVm::skipCard,
                                 onChoose = profileVm::chooseSwipePreference,
                                 onSwipeVisibility = discoverVm.controller::setSwipeVisible,
                                 onRenderedSwipe = discoverVm.controller::publishRenderedSwipe,
                                 onProjectionMismatch = discoverVm::reconcileSwipeProjection,
-                                onConfirmIdentity = profileVm::confirmIdentity,
+                                onConfirmIdentity = profileVm::confirmSwipeIdentity,
                                 onSnapshotChanged = discoverVm.controller::markSwipeSnapshotChanged,
-                                onFavorite = profileVm::toggleProfileFavorite,
-                                isProfileCurrent = profileVm::isProfileActionCurrent,
+                                isProfileCurrent = profileVm::isSwipeProfileCurrent,
                                 touchGate = profileTouchGate,
                                 modifier = Modifier.weight(1f),
                             )
@@ -391,11 +401,18 @@ fun LadiesApp(
                                         }
                                     },
                                     chrome = {
-                                        DiscoverModeSwitcher(DiscoverMode.Grid, { mode ->
-                                            profileTouchGate.invalidate()
-                                            discoverVm.setProfileActionSurface(ProfileActionSurface.NONE)
-                                            route = route.select(mode)
-                                        }, Modifier)
+                                        DiscoveryHeaderControls(
+                                            visibility = discovery.visibility,
+                                            visibilityEnabled = !home.loading && discoveryIdle(discovery, search),
+                                            onVisibility = discoverVm::setDiscoveryVisibility,
+                                            mode = DiscoverMode.Grid,
+                                            onMode = { mode ->
+                                                profileTouchGate.invalidate()
+                                                discoverVm.setProfileActionSurface(ProfileActionSurface.NONE)
+                                                route = route.select(mode)
+                                            },
+                                            modifier = Modifier,
+                                        )
                                     },
                                     onCancelSearch = searchVm::cancelActiveSearch,
                                     modifier = Modifier.weight(1f),
@@ -420,6 +437,9 @@ fun LadiesApp(
                                         discoverVm.setProfileActionSurface(ProfileActionSurface.NONE)
                                         route = route.select(mode)
                                     },
+                                    visibility = discovery.visibility,
+                                    visibilityEnabled = !home.loading && discoveryIdle(discovery, search),
+                                    onVisibility = discoverVm::setDiscoveryVisibility,
                                     profileEnabled = !discovery.busy && !discovery.loading && !search.loading && !search.actionBusy,
                                     modifier = Modifier.weight(1f),
                                 )
@@ -434,10 +454,10 @@ fun LadiesApp(
                         }
                     ) { when (pane) {
                     SearchPane.SavedList -> SavedSearchOverview(
-                        state = saved, enabled = !search.loading && !home.loading && !discovery.busy,
+                        state = saved, enabled = !search.isSearching && !home.loading && !discovery.busy,
                         controller = searchVm.savedSearch, modifier = modifier)
                     SearchPane.SavedResults -> key(saved.result?.id) {
-                        SavedSearchResultsScreen(saved, !discovery.busy && !search.loading && !home.loading,
+                        SavedSearchResultsScreen(saved, !discovery.busy && !search.isSearching && !home.loading,
                             onMore = searchVm.savedSearch::more, onRetry = searchVm.savedSearch::retryResults,
                             onAcknowledge = { id, revision -> searchVm.savedSearch.acknowledge(id, revision, fromResults = true) },
                             onOpen = profileVm::openSavedSearchProfile, modifier = modifier)
@@ -449,15 +469,22 @@ fun LadiesApp(
                         onDraftChange = if (pane == SearchPane.SavedEditor) {
                             searchVm.savedSearch::editDraft
                         } else searchVm::editSearchDraft,
-                        onReset = searchVm::resetSearchDraft,
-                        onSaveDefault = searchVm::saveSearchDefault,
-                        onPreviewStart = searchVm::beginPreview,
-                        onPreviewStop = searchVm::endPreview,
                         onSearch = searchVm::submitSearch,
                         onCancelSearch = searchVm::cancelActiveSearch,
                         onSave = searchVm.savedSearch::saveEditor,
                         onName = searchVm.savedSearch::editName,
                         onCancelEdit = searchVm.savedSearch::cancelEditor,
+                        onSaveCurrent = searchVm.savedSearch::showCreateDialog,
+                        onRunSaved = searchVm::runSavedSearch,
+                        onOpenSavedResults = searchVm.savedSearch::openResults,
+                        onEditSaved = searchVm.savedSearch::openEditor,
+                        onRenameSaved = { searchVm.savedSearch.showDialog(SavedDialogKind.Rename, it) },
+                        onDeleteSaved = { searchVm.savedSearch.showDialog(SavedDialogKind.Delete, it) },
+                        onCheckSaved = searchVm.savedSearch::check,
+                        onAcknowledgeSaved = { searchVm.savedSearch.acknowledge(it.searchId, it.revision, fromResults = false) },
+                        onDialogName = searchVm.savedSearch::dialogName,
+                        onConfirmDialog = searchVm.savedSearch::confirmDialog,
+                        onDismissDialog = searchVm.savedSearch::dismissDialog,
                         onProfile = profileVm::openSearchResultProfile,
                         modifier = modifier,
                     )
@@ -469,12 +496,12 @@ fun LadiesApp(
                         onSort = savedVm::selectSavedSort,
                         onRefresh = savedVm::refreshRenderedSavedPeople,
                         onProfile = profileVm::openSavedPersonProfile,
-                        onFavorite = savedVm::toggleFavorite,
                         onPreference = savedVm::choosePreference,
                         onLoadMore = savedVm::loadMoreSavedPeople,
                         onCheckAll = savedVm::checkAllSavedStatus,
                         onCheckSingle = savedVm::checkSingleSavedStatus,
                         onCancelCheck = savedVm::cancelSavedStatus,
+                        onAcknowledgeFavorites = savedVm::acknowledgeFavorites,
                         modifier = modifier,
                     )
                     RootDestination.Settings -> {
@@ -487,22 +514,16 @@ fun LadiesApp(
                                     if (pane == SettingsPane.Diagnostics) homeRepository.refresh()
                                 }
                             },
-                            globalVisibility = discovery.globalVisibility,
-                            visibilityEnabled = !home.loading && discoveryIdle(discovery, search),
-                            onGlobalVisibility = discoverVm::setSettingsGlobalVisibility,
-                            state=home,
-                            replayLikes = discovery.replayLikes,
-                            replayEnabled = !home.loading && discoveryIdle(discovery, search),
-                            onReplayLikes = discoverVm::setSettingsReplayLikes,
-                            onRefresh=homeRepository::refresh,
-                            onSaveDiagnostics=onSaveDiagnostics,
-                            onShareDiagnostics=onShareDiagnostics,
-                            onDebugLogging=homeRepository::setDebugLoggingEnabled,
-                            onCaptureMode=homeRepository::setHttpCaptureMode,
-                            onClearHar=homeRepository::clearHttpCapture,
-                            onSaveHar=onSaveHar,
-                            onShareHar=onShareHar,
-                            modifier=modifier,
+                            state = home,
+                            onRefresh = homeRepository::refresh,
+                            onSaveDiagnostics = onSaveDiagnostics,
+                            onShareDiagnostics = onShareDiagnostics,
+                            onDebugLogging = homeRepository::setDebugLoggingEnabled,
+                            onCaptureMode = homeRepository::setHttpCaptureMode,
+                            onClearHar = homeRepository::clearHttpCapture,
+                            onSaveHar = onSaveHar,
+                            onShareHar = onShareHar,
+                            modifier = modifier,
                         )
                     }
                 }
@@ -515,13 +536,7 @@ fun LadiesApp(
 internal fun SettingsScreen(
     pane: SettingsPane,
     onOpenPane: (SettingsPane) -> Unit,
-    globalVisibility: GlobalResultVisibility,
-    visibilityEnabled: Boolean,
-    onGlobalVisibility: (GlobalResultVisibility) -> Unit,
     state: HomeUiState,
-    replayLikes: Boolean,
-    replayEnabled: Boolean,
-    onReplayLikes: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     onSaveDiagnostics: () -> Unit,
     onShareDiagnostics: () -> Unit,
@@ -539,26 +554,16 @@ internal fun SettingsScreen(
     ) {
         when (pane) {
             SettingsPane.Main -> {
-                for (destination in listOf(SettingsPane.Search, SettingsPane.Discovery, SettingsPane.Diagnostics)) {
+                for (destination in listOf(SettingsPane.Diagnostics)) {
                     OutlinedButton(
                         onClick = { onOpenPane(destination) },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) { Text(destination.title) }
                 }
             }
-            SettingsPane.Search -> ScreenGroup("Ergebnissichtbarkeit") {
-                SettingsToggle("Likes ausblenden", "In allen Entdecken-Ansichten", globalVisibility.hideLikes, visibilityEnabled) {
-                    onGlobalVisibility(globalVisibility.copy(hideLikes = it))
-                }
-                SettingsToggle("Dislikes ausblenden", "In allen Entdecken-Ansichten", globalVisibility.hideDislikes, visibilityEnabled) {
-                    onGlobalVisibility(globalVisibility.copy(hideDislikes = it))
-                }
-                Text("Wirkt zusätzlich zu den Filtern der ausgeführten Suche. Gespeicherte Personen und Suchdefinitionen bleiben unverändert.",
+            SettingsPane.Search, SettingsPane.Discovery -> {
+                Text("Die Sichtbarkeit wird direkt im Entdecken-Kopf gesteuert.",
                     style = MaterialTheme.typography.bodySmall)
-            }
-            SettingsPane.Discovery -> ScreenGroup("Swipe") {
-                SettingsToggle("Likes erneut zeigen", "Bereits gelikte Profile im Swipe-Deck, sofern nicht ausgeblendet",
-                    replayLikes, replayEnabled, onReplayLikes)
             }
             SettingsPane.Diagnostics -> {
                 ScreenGroup("Lokale Datenbasis") {
@@ -625,23 +630,5 @@ internal fun SettingsScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SettingsToggle(
-    title: String,
-    description: String,
-    checked: Boolean,
-    enabled: Boolean,
-    onChange: (Boolean) -> Unit,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title)
-            Text(description, style = MaterialTheme.typography.bodySmall)
-        }
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled,
-            modifier = Modifier.semantics { contentDescription = title })
     }
 }

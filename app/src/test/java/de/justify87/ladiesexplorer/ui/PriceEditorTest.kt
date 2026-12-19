@@ -11,7 +11,7 @@ import java.time.ZoneId
 
 class PriceEditorTest {
     private val zone = ZoneId.of("Europe/Berlin")
-    private val token = SwipeActionToken(null, 1, 4, 1, 11, 1, Preference.NONE, false, emptyList())
+    private val profile = fixtureSwipe(4, 1, 11)
     private val values = PriceListValues(null, "2026-11-24T00:00:00.000Z",
         listOf(PriceItem(null, null, 0), PriceItem("Fixture", 30, 1234)))
     private val row = PriceList(5, 1, values, listOf(6, 7))
@@ -42,7 +42,7 @@ class PriceEditorTest {
     }
 
     @Test(timeout = 15000) fun encounterCommitRevokesPriceOverviewEvenWithoutTokenOrBusyChange() = runBlocking {
-        val detail = DetailIdentityToken(1, 4, 1, 11, 1, Preference.NONE, false, emptyList())
+        val detail = fixtureSwipe(4, 1, 11)
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val updated = data.copy(lastPaid = PaidEncounter("2026-11-24T12:00:00.000Z", 0))
@@ -63,7 +63,7 @@ class PriceEditorTest {
         assertEquals(data, rendered.snapshot)
         val old = launch { editor.load(detail) }
         started.awaitSignal()
-        editor.invalidateAfterCommit(detail.ownerId)
+        editor.invalidateAfterCommit(detail.identity.personId)
         assertNull(editor.panel)
         assertEquals(1L, editor.readRevision)
         editor.begin(rendered, row)
@@ -76,7 +76,7 @@ class PriceEditorTest {
     }
 
     @Test(timeout = 15000) fun sharedAdmissionAndCommitReadFailure() = runBlocking {
-        var current: ProfileIdentityToken = token
+        var current: ProfileReadModel = profile
         var blocked = true
         var failRead = false
         val writes = mutableListOf<Pair<PriceEdit, PriceListValues?>>()
@@ -84,7 +84,7 @@ class PriceEditorTest {
             if (failRead) error("read failed")
             data
         }, { edit, v -> writes += edit to v }, { !blocked })
-        editor.load(token)
+        editor.load(profile)
         val panel = checkNotNull(editor.panel)
         editor.begin(panel, row)
         assertNull(editor.edit)
@@ -93,13 +93,13 @@ class PriceEditorTest {
         val initial = checkNotNull(editor.edit)
         editor.change(initial) { it.changeItem(0) { item -> item.copy(amount = "12,34") } }
         val changed = checkNotNull(editor.edit)
-        current = token.copy(session = 2, ownerId = 2)
-        editor.detach(token)
+        current = fixtureSwipe(4, 2, 11).copy(revision = 2)
+        editor.detach(profile)
         editor.load(current)
         editor.save(changed)
         assertTrue(writes.isEmpty())
         assertFalse(editor.canResume(changed))
-        current = token.copy(session = 3)
+        current = profile.copy(revision = 3)
         editor.load(current)
         editor.resume(changed)
         val resumed = checkNotNull(editor.edit)

@@ -98,7 +98,7 @@ internal typealias EncounterPanel = ProfileRecordPanel<List<Encounter>>
 internal typealias EncounterEdit = ProfileRecordEdit<Encounter, EncounterDraft>
 
 internal class EncounterEditor(
-    current: (ProfileIdentityToken) -> Boolean,
+    current: (ProfileReadModel) -> Boolean,
     read: suspend (Long, Long) -> List<Encounter>,
     submit: (EncounterEdit, EncounterValues?) -> Unit,
     canBegin: () -> Boolean = { true },
@@ -142,7 +142,7 @@ internal fun EncounterEditorDialog(editor: EncounterEditor) {
             enabled = enabled, label = { Text("Private Begegnungsnotiz") },
             modifier = Modifier.fillMaxWidth(), minLines = 2)
         ProfileListingAssociation(d.listingId, enabled) { checked ->
-            change { it.copy(listingId = if (checked) edit.expected?.values?.listingId ?: edit.token.listingId else null) }
+            change { it.copy(listingId = if (checked) edit.expected?.values?.listingId ?: edit.profile.profile.listingId else null) }
         }
     }
 }

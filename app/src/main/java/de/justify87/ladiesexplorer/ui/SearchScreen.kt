@@ -1,30 +1,38 @@
 package de.justify87.ladiesexplorer.ui
 
 import de.justify87.ladiesexplorer.core.DiscoveryCard
+import de.justify87.ladiesexplorer.core.SavedSearchInfo
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,9 +44,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
-import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun SearchScreen(
@@ -47,15 +55,22 @@ internal fun SearchScreen(
     canStartSearch: Boolean,
     canEditDraft: Boolean,
     onDraftChange: ((SearchDraft) -> SearchDraft) -> Unit,
-    onReset: () -> Unit,
-    onSaveDefault: () -> Unit,
-    onPreviewStart: (SearchPreviewLease) -> Unit,
-    onPreviewStop: (SearchPreviewLease) -> Unit,
     onSearch: (SearchDraft) -> Unit,
     onCancelSearch: () -> Unit,
     onSave: () -> Unit,
     onName: (String) -> Unit,
     onCancelEdit: () -> Unit,
+    onSaveCurrent: () -> Unit = {},
+    onRunSaved: (SavedSearchInfo) -> Unit = {},
+    onOpenSavedResults: (SavedSearchInfo) -> Unit = {},
+    onEditSaved: (SavedSearchInfo) -> Unit = {},
+    onRenameSaved: (SavedSearchInfo) -> Unit = {},
+    onDeleteSaved: (SavedSearchInfo) -> Unit = {},
+    onCheckSaved: (SavedSearchInfo) -> Unit = {},
+    onAcknowledgeSaved: (SavedSearchInfo) -> Unit = {},
+    onDialogName: (String) -> Unit = {},
+    onConfirmDialog: () -> Unit = {},
+    onDismissDialog: () -> Unit = {},
     onProfile: (DiscoveryCard) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -63,7 +78,8 @@ internal fun SearchScreen(
     val editing = editor != null
     val draft = editor?.draft ?: SearchDraft.from(search)
     val state = draft.applyTo(search)
-    val enabled = search.defaultReady && !search.defaultSaving && !search.loading && !saved.busy && (if (editing) canStartSearch else canEditDraft)
+    val enabled = search.lastSearchReady && !search.isSearching && !saved.busy && (if (editing) canStartSearch else canEditDraft)
+    val savedActions = enabled && canStartSearch && saved.listAvailable
     var resultsVisible by rememberSaveable { mutableStateOf(false) }
     var filterQuery by rememberSaveable { mutableStateOf("") }
     var flippedSections by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
@@ -87,14 +103,15 @@ internal fun SearchScreen(
     val changeDraft: ((SearchDraft) -> SearchDraft) -> Unit = { change ->
         if (editorVisible && currentFilterContext === filterContext) onDraftChange(change)
     }
-    val target = if (editorVisible) searchPreviewTarget(search, saved) else null
-    if (target != null) LifecycleStartEffect(target) {
-        val lease = SearchPreviewLease(target)
-        onPreviewStart(lease)
-        onStopOrDispose { onPreviewStop(lease) }
+    if (!editing) {
+        SavedSearchDialog(
+            state = saved,
+            actionsEnabled = savedActions,
+            onName = onDialogName,
+            onConfirm = onConfirmDialog,
+            onDismiss = onDismissDialog,
+        )
     }
-    val previewMatches = target != null && state.previewTarget == target.draft.request() &&
-        state.previewEditorSession == target.editorSession
     BoxWithConstraints(modifier = modifier) {
         val inlineFooter = maxHeight < 360.dp || (maxHeight < 460.dp && LocalDensity.current.fontScale > 1.3f)
         val footer: @Composable () -> Unit = {
@@ -106,47 +123,25 @@ internal fun SearchScreen(
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 tonalElevation = 2.dp,
             ) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (editor != null) {
-                        Text(searchCountLabel(state, draft, previewMatches, allowLastRun = false),
-                            style = MaterialTheme.typography.labelSmall)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            OutlinedButton(onClick = onCancelEdit, enabled = !saved.blockingNavigation, modifier = Modifier.heightIn(min = 48.dp)) { Text("Abbrechen") }
-                            Button(onClick = onSave, enabled = enabled && editor.name.isNotBlank() && editor.name.length <= 100 && draft.city.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp)) {
-                                Text(if (saved.operation == SavedOperation.Write) "Speichert …" else "Speichern")
-                            }
+                if (editor != null) {
+                    FlowRow(
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        OutlinedButton(onClick = onCancelEdit, enabled = !saved.blockingNavigation, modifier = Modifier.heightIn(min = 48.dp)) { Text("Abbrechen") }
+                        Button(onClick = onSave, enabled = enabled && editor.name.isNotBlank() && editor.name.length <= 100 && draft.city.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(if (saved.operation == SavedOperation.Write) "Speichert …" else "Speichern")
                         }
-                    } else {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.Center) {
-                            OutlinedButton(onClick = {
-                                if (currentFilterContext === filterContext) { onReset(); filterQuery = "" }
-                            }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reset") }
-                            Button(onClick = if (state.loading) onCancelSearch else ({
-                                if (currentFilterContext === filterContext) onSearch(draft)
-                            }), enabled = !state.searchCancelling && (state.loading || (canStartSearch && enabled && state.city.isNotBlank())), modifier = Modifier.heightIn(min = 48.dp)) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(if (state.searchCancelling) "Wird beendet …" else if (state.loading) "Abbrechen" else "Suchen")
-                                    if (!state.loading) Text(searchCountLabel(state, draft, previewMatches),
-                                        style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                        }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TextButton(onClick = {
-                                if (currentFilterContext === filterContext) onSaveDefault()
-                            }, enabled = enabled && draft.city.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp)) {
-                                Text(if (state.defaultSaving) "Standard wird gespeichert …" else "Aktuelle Suche als Standard speichern",
-                                    style = MaterialTheme.typography.labelMedium)
-                            }
-                            if (state.response != null) TextButton(onClick = { resultsVisible = true },
-                                modifier = Modifier.heightIn(min = 48.dp)) {
-                                Text(if (state.activeProjectionPending || state.activeProjectionError != null) "Letzte Ergebnisse"
-                                    else "Letzte Ergebnisse (${state.activeCards.size} lokal)", style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                        if (!state.defaultReady) Text("Suchstandard wird geladen …", style = MaterialTheme.typography.labelSmall)
-                        state.defaultStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    }
+                } else {
+                    Button(
+                        onClick = if (state.isSearching) onCancelSearch else ({
+                            if (currentFilterContext === filterContext) onSearch(draft)
+                        }),
+                        enabled = !state.searchCancelling && (state.isSearching || (canStartSearch && enabled && state.city.isNotBlank())),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).heightIn(min = 48.dp),
+                    ) {
+                        Text(if (state.searchCancelling) "Wird beendet …" else if (state.isSearching) "Abbrechen" else "Suchen")
                     }
                 }
             }
@@ -163,18 +158,23 @@ internal fun SearchScreen(
                         Text("Filter ändern")
                     }
                 }
-                if (state.loading && !editorVisible) item {
+                if (state.isSearching && !editorVisible) item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator()
-                        TextButton(onClick = onCancelSearch, enabled = !state.searchCancelling) { Text(if (state.searchCancelling) "Suche wird beendet …" else "Suche abbrechen") }
+                        Text(searchProgressLabel(state) ?: "Suche läuft …",
+                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                            style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = onCancelSearch, enabled = !state.searchCancelling) {
+                            Text(if (state.searchCancelling) "Suche wird beendet …" else "Suche abbrechen")
+                        }
                     }
                 }
                 state.filterError?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
                 (if (editing) saved.error else state.error)?.let { message ->
                     item { Text(message, color = MaterialTheme.colorScheme.error) }
                 }
-                if (previewMatches && editorVisible) state.previewError?.let { message ->
-                    item { Text("Vorschau nicht verfügbar: $message", color = MaterialTheme.colorScheme.error) }
+                if (!editing && saved.dialog == null) saved.error?.let { message ->
+                    item { Text(message, color = MaterialTheme.colorScheme.error) }
                 }
                 if (!editing && resultsVisible && state.response != null) {
                     val response = state.response
@@ -209,6 +209,47 @@ internal fun SearchScreen(
                 } else {
                     if (editor != null) item {
                         CompactFilterField(editor.name, onName, "Name der Suche", enabled)
+                    } else {
+                        item(key = "my-searches-header") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("Meine Suchen", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                if (state.response != null) {
+                                    TextButton(onClick = { resultsVisible = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                        Text("Letzte Ergebnisse")
+                                    }
+                                }
+                                TextButton(
+                                    onClick = { if (currentFilterContext === filterContext) onSaveCurrent() },
+                                    enabled = savedActions && draft.city.isNotBlank(),
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) { Text("Speichern") }
+                            }
+                        }
+                        if (saved.searches.isEmpty() && saved.listAvailable && !saved.busy) {
+                            item(key = "my-searches-empty") {
+                                Text("Noch keine gespeicherten Suchen.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        items(saved.searches, key = { "saved/${it.searchId}" }) { info ->
+                            CompactSavedSearchRow(
+                                info = info,
+                                runEnabled = savedActions && info.definitionSupported,
+                                menuEnabled = savedActions,
+                                onRun = { onRunSaved(info) },
+                                onOpenResults = { onOpenSavedResults(info) },
+                                onEdit = { onEditSaved(info) },
+                                onRename = { onRenameSaved(info) },
+                                onDelete = { onDeleteSaved(info) },
+                                onCheck = { onCheckSaved(info) },
+                                onAcknowledge = { onAcknowledgeSaved(info) },
+                            )
+                        }
                     }
                     searchFilterEditor(
                         state = state,
@@ -236,6 +277,91 @@ internal fun SearchScreen(
                 if (editorVisible && inlineFooter) item(key = "search-footer") { footer() }
             }
             if (editorVisible && !inlineFooter) footer()
+        }
+    }
+}
+
+@Composable
+private fun CompactSavedSearchRow(
+    info: SavedSearchInfo,
+    runEnabled: Boolean,
+    menuEnabled: Boolean,
+    onRun: () -> Unit,
+    onOpenResults: () -> Unit,
+    onEdit: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onCheck: () -> Unit,
+    onAcknowledge: () -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(enabled = runEnabled, onClick = onRun)
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        info.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (info.unreadNewResults) {
+                        Text(
+                            "Neu",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                Text(
+                    if (info.definitionSupported) "${info.city} · ${info.radiusKm} km" else "Nicht ausführbar",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (info.definitionSupported) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.error,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box {
+                ShellIconButton(onClick = { menuExpanded = true }, enabled = menuEnabled) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "Aktionen für ${info.name}")
+                }
+                DropdownMenu(expanded = menuExpanded && menuEnabled, onDismissRequest = { menuExpanded = false }) {
+                    DropdownMenuItem(text = { Text("Ergebnisse öffnen") },
+                        onClick = { menuExpanded = false; onOpenResults() })
+                    if (info.definitionSupported) {
+                        DropdownMenuItem(text = { Text("Prüfen") },
+                            onClick = { menuExpanded = false; onCheck() })
+                        DropdownMenuItem(text = { Text("Bearbeiten") },
+                            onClick = { menuExpanded = false; onEdit() })
+                    }
+                    DropdownMenuItem(text = { Text("Umbenennen") },
+                        onClick = { menuExpanded = false; onRename() })
+                    if (info.unreadNewResults) {
+                        DropdownMenuItem(text = { Text("Als gelesen markieren") },
+                            onClick = { menuExpanded = false; onAcknowledge() })
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Löschen", color = MaterialTheme.colorScheme.error) },
+                        onClick = { menuExpanded = false; onDelete() },
+                    )
+                }
+            }
         }
     }
 }

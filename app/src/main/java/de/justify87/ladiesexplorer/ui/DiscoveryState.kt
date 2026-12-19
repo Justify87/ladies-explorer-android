@@ -3,7 +3,7 @@ package de.justify87.ladiesexplorer.ui
 import de.justify87.ladiesexplorer.core.DiscoveryCard
 import de.justify87.ladiesexplorer.core.DiscoveryCursor
 import de.justify87.ladiesexplorer.core.DiscoveryPage
-import de.justify87.ladiesexplorer.core.GlobalResultVisibility
+import de.justify87.ladiesexplorer.core.DiscoveryVisibility
 import de.justify87.ladiesexplorer.core.Preference
 import de.justify87.ladiesexplorer.core.SavedPeopleWindow
 import de.justify87.ladiesexplorer.core.MapOverview
@@ -26,13 +26,13 @@ data class MapMembership(val runId: Long?, val cards: List<DiscoveryCard>) {
             overview.profiles.size + overview.unlocatedProfiles.toInt() == cards.size &&
             overview.profiles.distinctBy { it.listingId }.size == overview.profiles.size &&
             overview.profiles.all { profile ->
-                members[profile.listingId]?.let { it.personId == profile.personId && it.favorite == profile.favorite } == true
+                members[profile.listingId]?.let { it.personId == profile.personId && it.preference == profile.preference } == true
             }
     }
 }
 
 internal fun currentMapMembership(discovery: DiscoverUiState, search: SearchUiState): MapMembership? =
-    if (!search.activeProjectionPending && discovery.activeRunId == search.response?.searchRunId)
+    if (!search.activeProjectionPending && search.activeProjectionError == null && discovery.activeRunId == search.response?.searchRunId)
         MapMembership(discovery.activeRunId, discoveryMembership(discovery, search))
     else null
 
@@ -160,6 +160,7 @@ internal data class DiscoveryProjection(
     val runId: Long?,
     val visible: List<DiscoveryCard>,
     val page: DiscoveryPage,
+    val visibility: DiscoveryVisibility,
 )
 
 internal class DiscoveryProjectionPublisher(
@@ -172,11 +173,12 @@ internal class DiscoveryProjectionPublisher(
     private val savedPage: suspend () -> SavedPeopleWindow,
 ) {
     private fun publishDiscovery(epoch: Long, projection: DiscoveryProjection, background: Boolean) {
-        if (epoch != currentEpoch() || projection.runId != _searchUiState.value.response?.searchRunId) return
+        if (epoch != currentEpoch() || projection.runId != _searchUiState.value.response?.searchRunId ||
+            projection.visibility != _discoverState.value.visibility) return
         if (projection.runId == null) onLocalWindow(projection.page.cards.size)
         _searchUiState.update { it.copy(activeCards = projection.visible,
             activeProjectionPending = false, activeProjectionError = null) }
-        val next = swipeSession.queue(projection.page.cards, active = projection.runId != null)
+        val next = swipeSession.queue(projection.page.cards, projection.visibility)
         // Validate or discard the receipt after a successful read, outside the retryable StateFlow update.
         val restore = swipeSession.restoredPresentation(next.firstOrNull())
         _discoverState.update {
@@ -189,7 +191,6 @@ internal class DiscoveryProjectionPublisher(
                 swipeSessionId = it.swipeSessionId + if (background &&
                     it.cards.map { card -> card.listingId to card.personId } != next.map { card -> card.listingId to card.personId }) 1 else 0,
                 pendingMergeListingId = null, mergeNotice = mergeNotice,
-                replayLikes = swipeSession.replayLikes,
                 canUndoSwipe = swipeSession.last != null,
                 swipeRestore = restore,
                 activeRunId = projection.runId,

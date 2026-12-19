@@ -53,22 +53,22 @@ internal fun DiscoverScreen(
     rootNavigation: @Composable () -> Unit,
     onSelectMode: (DiscoverMode) -> Unit,
     availabilityEnabled: Boolean,
-    onAvailability: (SwipeDeckToken, AvailabilityMode) -> Unit,
+    onAvailability: (Long?, AvailabilityMode) -> Unit,
     onCancelSearch: () -> Unit,
-    onRefresh: (SwipeDeckToken) -> Unit,
-    onReset: (SwipeDeckToken) -> Unit,
-    onUndo: (SwipeDeckToken) -> Unit,
-    onSwipeRestoreConsumed: (SwipeDeckToken, SwipePresentation) -> Unit,
-    onReplayLikes: (SwipeDeckToken, Boolean) -> Unit,
-    onSkip: (SwipeCardToken, SwipePresentation?) -> Unit,
-    onChoose: (SwipeActionToken, Preference, SwipePresentation?) -> Unit,
+    onRefresh: () -> Unit,
+    onReset: () -> Unit,
+    onUndo: () -> Unit,
+    onSwipeRestoreConsumed: (SwipePresentation) -> Unit,
+    visibilityEnabled: Boolean,
+    onVisibility: (DiscoveryVisibility) -> Unit,
+    onSkip: (Long, Long, SwipePresentation?) -> Unit,
+    onChoose: (ProfileReadModel, Preference, SwipePresentation?) -> Unit,
     onSwipeVisibility: (Boolean) -> Unit,
-    onRenderedSwipe: (SwipeActionToken?) -> Unit,
-    onProjectionMismatch: (SwipeActionToken) -> Unit,
-    onConfirmIdentity: (ProfileIdentityToken, Long) -> Unit,
+    onRenderedSwipe: (ProfileReadModel?) -> Unit,
+    onProjectionMismatch: (ProfileReadModel) -> Unit,
+    onConfirmIdentity: (ProfileReadModel, Long) -> Unit,
     onSnapshotChanged: (Boolean) -> Unit,
-    onFavorite: (ProfileIdentityToken) -> Unit,
-    isProfileCurrent: (ProfileIdentityToken) -> Boolean,
+    isProfileCurrent: (ProfileReadModel) -> Boolean,
     touchGate: ProfileTouchGate? = null,
     modifier: Modifier = Modifier,
     encounters: EncounterEditor? = null,
@@ -78,9 +78,7 @@ internal fun DiscoverScreen(
     val active = search.response?.takeIf { it.searchRunId == state.activeRunId }
     val visibleCards = state.cards.takeUnless { search.activeProjectionPending }.orEmpty()
     val card = visibleCards.firstOrNull()
-    val executedFiltersJson = executedProfileMatchContext(active, card?.personId, state.globalVisibility).encode()
-    val deckToken = state.deckToken()
-    val cardToken = state.cardToken().takeIf { card != null }
+    val executedFiltersJson = executedProfileMatchContext(active, card?.personId).encode()
     val context = LocalContext.current
     val contentInset = shellContentInset()
     val core = (context.applicationContext as LadiesApplication).coreStore
@@ -102,7 +100,7 @@ internal fun DiscoverScreen(
     val videoFiles = (context.applicationContext as LadiesApplication).galleryVideoFiles
     val failures = remember(decks) { mutableStateMapOf<Pair<Long, Long>, SwipeReadFailure>() }
     val localRetries = remember(decks) { mutableStateMapOf<Pair<Long, Long>, Boolean>() }
-    var refreshTarget by remember(decks) { mutableStateOf<SwipeActionToken?>(null) }
+    var refreshTarget by remember(decks) { mutableStateOf<ProfileReadModel?>(null) }
     var activeRead by remember(decks) { mutableStateOf<Pair<Pair<Long, Long>, RequestControl>?>(null) }
     var activeWork by remember(decks) { mutableStateOf<Pair<Pair<Long, Long>, Job>?>(null) }
     DisposableEffect(decks) {
@@ -123,24 +121,24 @@ internal fun DiscoverScreen(
         }
     val displayed = prepared?.model
     val readError = cardKey?.let { failures[it] }?.takeIf { it.current }?.message
-    val projectedToken = state.swipeToken(current)
-    val token = projectedToken?.takeIf { visible && currentSwipeActionCard(state, searchLoading, it) != null }
+    val projectedProfile = current?.takeIf { card != null && matchesSwipeCard(card, it) }
+    val renderedProfile = projectedProfile?.takeIf { visible && currentSwipeProfileCard(state, searchLoading, it) != null }
     var lastMismatch by remember(state.activeRunId, cardKey) {
-        mutableStateOf<Pair<Pair<Preference, Boolean>, Pair<Preference, Boolean>>?>(null)
+        mutableStateOf<Pair<Preference, Preference>?>(null)
     }
-    LaunchedEffect(projectedToken, card?.preference, card?.favorite, visible) {
-        if (!visible || projectedToken == null || card == null) return@LaunchedEffect
-        val queueState = card.preference to card.favorite
-        val profileState = projectedToken.preference to projectedToken.favorite
+    LaunchedEffect(projectedProfile, card?.preference, visible) {
+        if (!visible || projectedProfile == null || card == null) return@LaunchedEffect
+        val queueState = card.preference
+        val profileState = projectedProfile.person.preference
         if (queueState == profileState) lastMismatch = null
         else if (lastMismatch != (queueState to profileState)) {
             lastMismatch = queueState to profileState
-            onProjectionMismatch(projectedToken)
+            onProjectionMismatch(projectedProfile)
         }
     }
     SideEffect {
-        onRenderedSwipe(token)
-        if (refreshTarget != null && refreshTarget != token) refreshTarget = null
+        onRenderedSwipe(renderedProfile)
+        if (refreshTarget != null && refreshTarget != renderedProfile) refreshTarget = null
         if (!decks.isCurrent(state.swipeExternalRevision)) {
             preparation.clear()
             refreshTarget = null
@@ -166,7 +164,7 @@ internal fun DiscoverScreen(
     val latestReadVisible by rememberUpdatedState(visible)
     val latestSearch by rememberUpdatedState(active)
     fun filtersFor(target: DiscoveryCard): String =
-        executedProfileMatchContext(latestSearch, target.personId, latestReadState.globalVisibility).encode()
+        executedProfileMatchContext(latestSearch, target.personId).encode()
 
     // Choose again after every profile read, panel read or medium; no speculative mutex queue.
     LaunchedEffect(decks) {
@@ -297,7 +295,7 @@ internal fun DiscoverScreen(
         var photoRequest by remember { mutableIntStateOf(0) }
         val profile = displayed
         var selectedMedia by remember { mutableStateOf<ProfileMediaItem?>(null) }
-        var profileMenu by remember(token, selectedMedia?.presentationKey()) { mutableStateOf(false) }
+        var profileMenu by remember(renderedProfile, selectedMedia?.presentationKey()) { mutableStateOf(false) }
         val latestSelected by rememberUpdatedState(selectedMedia)
         var visual by remember(profile?.media?.map { it.presentationKey() }) { mutableStateOf<HeroVisual?>(null) }
         var heroCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -307,29 +305,35 @@ internal fun DiscoverScreen(
             ?.let { ProfileImageDialog(it) { fullImage = null } }
         val identity = profile?.let { heroIdentity(it.profile, it.identity, it.fromArchive,
             it.media.any { medium -> medium.kind == "VIDEO" } || it.identity.hasVideo,
-            it.person.preference, it.person.favorite) }
+            it.person.preference) }
             ?: card?.let { HeroIdentity(it.name, place = it.city, hasVideo = it.hasVideo,
-                preference = it.preference, favorite = it.favorite) }
-        val actions = enabled && token != null && !transitioning
+                preference = it.preference) }
+        val actions = enabled && renderedProfile != null && !transitioning
         val heroVisible by remember(listState) {
             derivedStateOf { profileHeroVisible(listState, "hero") }
         }
         val availability = search.headerAvailability()
-        val controls = SwipeControlsContext(deckToken, cardToken, token.takeIf { !transitioning }, enabled && !transitioning,
-            availabilityEnabled && matchingRun && started, availability, state.replayLikes, state.canUndoSwipe)
+        val controls = SwipeControlsContext(state.activeRunId, card, renderedProfile.takeIf { !transitioning }, enabled && !transitioning,
+            availabilityEnabled && matchingRun && started, availability, state.canUndoSwipe)
         val sourceContext = if (!matchingRun) "Suchwechsel" else if (active == null) "Lokaler Bestand" else "Aktive Suche"
         val notices = buildList {
-            if (search.loading) add(ProfileNotice("Suche läuft", if (search.searchCancelling) "Suche wird beendet …" else "Suche läuft …",
+            if (search.isSearching) add(ProfileNotice("Suche läuft",
+                searchProgressLabel(search) ?: "Suche läuft …",
                 "Abbrechen", !search.searchCancelling, onCancelSearch))
-            if (active != null && (active.partial || !active.radiusVerified)) add(ProfileNotice("Teilergebnis / Radius",
-                "Teilergebnis / Radius nicht bestätigt", warning = true))
+            if (!search.loadingPages) {
+                searchPartialLabel(active)?.let { label ->
+                    add(ProfileNotice("Teilergebnis / Radius", label, warning = true))
+                }
+            } else if (active != null && !active.radiusVerified) {
+                add(ProfileNotice("Radius", "Radius nicht bestätigt", warning = true))
+            }
             search.error?.let { add(ProfileNotice("Suchfehler", it, warning = true)) }
             state.mergeNotice?.let { add(ProfileNotice("Identität", it)) }
             state.mutationError?.let { add(ProfileNotice("Entscheidungsfehler", it, warning = true)) }
             state.error?.let { add(ProfileNotice("Deckfehler", it, warning = true)) }
             profile?.warning?.let { add(ProfileNotice("Profilhinweis", it, warning = true)) }
             if (visible && profile != null && current == null && readError == null) add(ProfileNotice("Profil wird aktualisiert", "Profil wird vorbereitet …"))
-            if (visible && projectedToken != null && token == null) add(ProfileNotice("Profilzustand",
+            if (visible && projectedProfile != null && renderedProfile == null) add(ProfileNotice("Profilzustand",
                 "Profil- und Deckzustand unterscheiden sich. Bitte Ansicht aktualisieren.", warning = true))
             readError?.let { error ->
                 add(ProfileNotice("Profilfehler", error, "Erneut laden", enabled, {
@@ -356,22 +360,24 @@ internal fun DiscoverScreen(
                 origin.y + size.height <= body.size.height + 1f
             val outgoing = visual?.takeIf { fullyVisible && it.geometry.viewport == size &&
                 (profile == null || selectedMedia == it.media) }
-            flight = SwipeFlight(id, deckToken.session, direction, liveDrag, size,
+            flight = SwipeFlight(id, state.swipeSessionId, direction, liveDrag, size,
                 origin.y.roundToInt(), outgoing?.painter, origin.x.roundToInt(), outgoing?.geometry?.cropped == true)
         }
-        val undo = { if (flight == null) onUndo(deckToken) }
+        val undo = { if (flight == null) onUndo() }
         val skip = {
-            if (flight == null) cardToken?.let { beginFlight(-1f); onSkip(it, capture.read()) }
+            if (flight == null) card?.let { beginFlight(-1f); onSkip(it.listingId, it.personId, capture.read()) }
             Unit
         }
         val choose: (Preference) -> Unit = { preference ->
-            if (flight == null) token?.takeIf(isProfileCurrent)?.let {
-                if (preference != Preference.NONE) beginFlight(if (preference == Preference.LIKE) 1f else -1f)
+            if (flight == null) renderedProfile?.takeIf(isProfileCurrent)?.let {
+                if (preference != Preference.NONE) {
+                    beginFlight(if (preference == Preference.LIKE || preference == Preference.FAVORITE) 1f else -1f)
+                }
                 onChoose(it, preference, capture.read())
             }
         }
         val refreshProfile: () -> Unit = {
-            val subject = token?.takeIf(isProfileCurrent)
+            val subject = renderedProfile?.takeIf(isProfileCurrent)
             if (subject != null && card != null && decks[card] != null && refreshTarget == null) {
                 refreshTarget = subject
             }
@@ -381,12 +387,12 @@ internal fun DiscoverScreen(
             rootNavigation = rootNavigation,
             heroLeadingMeasure = {
                 Box(Modifier.fillMaxWidth().padding(start = contentInset, end = contentInset, bottom = ShellMetrics.inset)) {
-                    DiscoverModeSwitcher(DiscoverMode.Swipe, {}, Modifier)
+                    DiscoveryHeaderControls(state.visibility, visibilityEnabled, {}, DiscoverMode.Swipe, {}, Modifier)
                 }
             },
             header = { presentation, compactNotice, onNotice ->
                 SwipeShellHeader(presentation, sourceContext, controls, compactNotice,
-                    onNotice, { onAvailability(deckToken, it) }, identity, { photoRequest++ }) {
+                    onNotice, { onAvailability(state.activeRunId, it) }, identity, { photoRequest++ }) {
                     Box {
                         ShellIconButton(onClick = { profileMenu = true }) { Icon(Icons.Default.MoreVert, "Profilaktionen") }
                         DropdownMenu(expanded = profileMenu, onDismissRequest = { profileMenu = false }) {
@@ -394,17 +400,25 @@ internal fun DiscoverScreen(
                                 onClick = { profileMenu = false; refreshProfile() })
                             selectedMedia?.takeIf { it.kind == "IMAGE" }?.let { image ->
                                 DropdownMenuItem(text = { Text("Bild groß anzeigen") }, enabled = actions,
-                                    onClick = { profileMenu = false; if (token?.let(isProfileCurrent) == true && latestSelected == image) fullImage = image })
+                                    onClick = { profileMenu = false; if (renderedProfile?.let(isProfileCurrent) == true && latestSelected == image) fullImage = image })
                             }
                             profile?.identity?.profileUrl?.let { url ->
                                 DropdownMenuItem(text = { Text("Originalprofil öffnen") }, enabled = actions,
-                                    onClick = { profileMenu = false; if (token?.let(isProfileCurrent) == true) openExternal(context, url) })
+                                    onClick = { profileMenu = false; if (renderedProfile?.let(isProfileCurrent) == true) openExternal(context, url) })
                             }
-                            if (token != null) DropdownMenuItem(
-                                text = { Text(if (token.favorite) "Favorit entfernen" else "Als Favorit speichern") },
-                                enabled = actions, onClick = { profileMenu = false; if (isProfileCurrent(token)) onFavorite(token) })
-                            if (token != null && token.preference != Preference.NONE)
-                                DropdownMenuItem(text = { Text("Präferenz zurücksetzen") }, enabled = actions,
+                            if (renderedProfile != null) {
+                                val isFav = renderedProfile.person.preference == Preference.FAVORITE
+                                DropdownMenuItem(
+                                    text = { Text(if (isFav) "Favorit entfernen" else "Als Favorit speichern") },
+                                    enabled = actions,
+                                    onClick = {
+                                        profileMenu = false
+                                        choose(if (isFav) Preference.LIKE else Preference.FAVORITE)
+                                    },
+                                )
+                            }
+                            if (renderedProfile != null && renderedProfile.person.preference != Preference.NONE)
+                                DropdownMenuItem(text = { Text("Bewertung zurücknehmen") }, enabled = actions,
                                     onClick = { profileMenu = false; choose(Preference.NONE) })
                         }
                     }
@@ -418,7 +432,7 @@ internal fun DiscoverScreen(
                 androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = contentInset, vertical = ShellMetrics.small),
                     verticalArrangement = Arrangement.spacedBy(ShellMetrics.small)) {
                     item(key = "discover-context") {
-                        DiscoverModeSwitcher(DiscoverMode.Swipe, onSelectMode, Modifier)
+                        DiscoveryHeaderControls(state.visibility, visibilityEnabled, onVisibility, DiscoverMode.Swipe, onSelectMode, Modifier)
                     }
                     if (presentation.budget.railInContent) item {
                         SwipeDecisionControls(controls, identity?.title, undo, skip, choose,
@@ -434,21 +448,20 @@ internal fun DiscoverScreen(
                                 Text("Deck beendet", style = MaterialTheme.typography.titleLarge)
                                 Text("Keine weiteren passenden Profile. Reset beginnt die Warteschlange erneut, ohne Entscheidungen zu löschen.")
                             }
-                            SwipeDeckActions(controls, { onRefresh(deckToken) }, { onReset(deckToken) },
-                                { onReplayLikes(deckToken, !state.replayLikes) })
+                            SwipeDeckActions(controls, onRefresh, onReset)
                         }
                     }
                 }
             } else {
                 ProfileFlow(state = listState, model = profile, filters = executedFiltersJson,
-                    token = token, actionsBusy = !actions, notes = notes, noteActions = noteActions,
+                    profile = renderedProfile, actionsBusy = !actions, notes = notes, noteActions = noteActions,
                     isProfileCurrent = isProfileCurrent, onConfirmIdentity = onConfirmIdentity,
                     modifier = Modifier.fillMaxSize(),
                     paddedDetails = true, photoRequest = photoRequest, onGallerySelection = { selectedMedia = it },
                     contentPadding = PaddingValues(bottom = presentation.readingExtraSpace),
                     userScrollEnabled = !transitioning,
                     swipeRestore = state.swipeRestore, swipeRunId = state.activeRunId, swipeCapture = capture,
-                    onSwipeRestoreConsumed = { onSwipeRestoreConsumed(deckToken, it) }, encounters = encounters, prices = prices,
+                    onSwipeRestoreConsumed = onSwipeRestoreConsumed, encounters = encounters, prices = prices,
                     fallbackIdentity = identity, preparedPanels = prepared?.panelsFor(executedFiltersJson, current != null),
                     afterHeading = {
                     if (profile == null) card.description?.let { item(key = "fallback-description") { Text(it) } }
@@ -456,13 +469,12 @@ internal fun DiscoverScreen(
                         item(key = "deck-actions") {
                             Column {
                                 Text("Deck verwalten", style = MaterialTheme.typography.titleMedium)
-                                SwipeDeckActions(controls, { onRefresh(deckToken) }, { onReset(deckToken) },
-                                    { onReplayLikes(deckToken, !state.replayLikes) })
+                                SwipeDeckActions(controls, onRefresh, onReset)
                             }
                         }
                     }) {
                     item(key = "discover-context") {
-                        DiscoverModeSwitcher(DiscoverMode.Swipe, onSelectMode, Modifier)
+                        DiscoveryHeaderControls(state.visibility, visibilityEnabled, onVisibility, DiscoverMode.Swipe, onSelectMode, Modifier)
                     }
                     if (presentation.budget.railInContent) item(key = "compact-decisions") {
                         SwipeDecisionControls(controls, identity?.title, undo, skip, choose,
@@ -486,11 +498,16 @@ internal fun DiscoverScreen(
                             preparing = profile == null && readError == null,
                             videoPlaybackEnabled = started && !state.busy && !searchLoading && !transitioning,
                             presentationOwner = cardIdentity,
-                            actionToken = token,
-                            favorite = identity?.favorite, onFavorite = { token?.takeIf(isProfileCurrent)?.let(onFavorite) },
+                            profile = renderedProfile,
+                            preference = identity?.preference,
+                            onFavorite = {
+                                renderedProfile?.takeIf(isProfileCurrent)?.let {
+                                    choose(if (it.person.preference == Preference.FAVORITE) Preference.LIKE else Preference.FAVORITE)
+                                }
+                            },
                             onVisual = { visual = it },
                             projectionAvailable = profile != null, actionsEnabled = actions,
-                            isCurrent = { token?.let(isProfileCurrent) == true },
+                            isCurrent = { renderedProfile?.let(isProfileCurrent) == true },
                             compact = presentation.budget.compactGallery,
                             touchGate = touchGate)
                         }
@@ -538,18 +555,15 @@ private fun SwipeShellHeader(
         if (presentation.reading) {
             ShellIconButton(onClick = onHero) { Icon(Icons.Default.KeyboardArrowUp, "Zum Foto") }
             profileActions()
-        } else AvailabilityQuickChoice(context.availability, context.availabilityEnabled, context.deck, onAvailability)
+        } else AvailabilityQuickChoice(context.availability, context.availabilityEnabled, context.runId, onAvailability)
     }
 }
 
 @Composable
-private fun SwipeDeckActions(context: SwipeControlsContext, onRefresh: () -> Unit, onReset: () -> Unit, onReplay: () -> Unit) {
+private fun SwipeDeckActions(context: SwipeControlsContext, onRefresh: () -> Unit, onReset: () -> Unit) {
     FlowRow {
         TextButton(onClick = onRefresh, enabled = context.deckEnabled) { Text("Deck aktualisieren") }
         TextButton(onClick = onReset, enabled = context.deckEnabled) { Text("Deck neu beginnen") }
-        if (context.deck.runId != null) TextButton(onClick = onReplay, enabled = context.deckEnabled) {
-            Text(if (context.replay) "Likes nicht erneut zeigen" else "Likes erneut zeigen")
-        }
     }
 }
 
@@ -577,7 +591,7 @@ internal fun SwipeDecisionControls(context: SwipeControlsContext, profileTitle: 
                     colors = ButtonDefaults.textButtonColors(containerColor = scheme.errorContainer,
                         contentColor = scheme.onErrorContainer)) { Text("Nein") }
                 TextButton(onClick = onSkip, enabled = context.deckEnabled && context.card != null,
-                    modifier = cell, contentPadding = PaddingValues(4.dp)) { Text("Später") }
+                    modifier = cell, contentPadding = PaddingValues(4.dp)) { Text("Überspringen") }
                 TextButton(onClick = { onChoose(Preference.LIKE) }, enabled = context.profile != null,
                     modifier = cell, contentPadding = PaddingValues(4.dp),
                     colors = ButtonDefaults.textButtonColors(containerColor = scheme.tertiaryContainer,
@@ -592,7 +606,7 @@ internal fun SwipeDecisionControls(context: SwipeControlsContext, profileTitle: 
                 scheme.surfaceContainer, scheme.onSurfaceVariant, false, actionCell, onUndo)
             DecisionAction("Nein", Icons.Default.Close, context.profile != null, compact,
                 scheme.errorContainer, scheme.onErrorContainer, true, actionCell) { onChoose(Preference.DISLIKE) }
-            DecisionAction("Später", Icons.Default.Schedule, context.deckEnabled && context.card != null, compact,
+            DecisionAction("Überspringen", Icons.Default.SkipNext, context.deckEnabled && context.card != null, compact,
                 scheme.surfaceContainer, scheme.onSurfaceVariant, false, actionCell, onSkip)
             DecisionAction("Gefällt", Icons.Default.Favorite, context.profile != null, compact,
                 scheme.tertiaryContainer, scheme.onTertiaryContainer, true, actionCell) { onChoose(Preference.LIKE) }

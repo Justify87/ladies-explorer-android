@@ -2,53 +2,23 @@ package de.justify87.ladiesexplorer.ui
 
 import de.justify87.ladiesexplorer.core.DiscoveryCard
 import de.justify87.ladiesexplorer.core.LocalVisibility
-import de.justify87.ladiesexplorer.core.GlobalResultVisibility
+import de.justify87.ladiesexplorer.core.SavedSearchDefinition
+import de.justify87.ladiesexplorer.core.SearchPageStep
 import de.justify87.ladiesexplorer.core.SearchResponse
 import de.justify87.ladiesexplorer.core.SearchRequest
+import de.justify87.ladiesexplorer.core.SearchSessionClient
 import de.justify87.ladiesexplorer.core.SourceFilterCatalog
-import de.justify87.ladiesexplorer.core.FrequentFilter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal data class SearchPreviewTarget(val draft: SearchDraft, val editorSession: Long?)
-
-internal fun searchPreviewTarget(search: SearchUiState, saved: SavedSearchUiState): SearchPreviewTarget? {
-    if (!search.defaultReady || search.loading || search.profileOpen || saved.blockingNavigation) return null
-    val editor = saved.editor
-    val draft = when (saved.pane) {
-        SearchPane.Filters -> SearchDraft.from(search)
-        SearchPane.SavedEditor -> editor?.draft ?: return null
-        else -> return null
-    }
-    return SearchPreviewTarget(
-        draft.copy(city = draft.city.trim(), local = defaultLocalVisibility()),
-        editor?.session,
-    )
-}
-
-// Every started filter view has a distinct lease, even for an identical request.
-internal class SearchPreviewLease(val target: SearchPreviewTarget)
-
-internal class SearchPreviewOwner {
-    var current: SearchPreviewLease? = null
-        private set
-
-    fun replace(lease: SearchPreviewLease) { current = lease }
-    fun accepts(lease: SearchPreviewLease) = current === lease
-    fun release(lease: SearchPreviewLease): Boolean {
-        if (!accepts(lease)) return false
-        clear()
-        return true
-    }
-    fun clear() { current = null }
-}
-
 internal fun searchEditable(search: SearchUiState, saved: SavedSearchUiState): Boolean =
     saved.pane == SearchPane.Filters && !saved.busy &&
-        search.defaultReady && !search.defaultSaving && !search.loading && !search.actionBusy && !search.profileOpen
+        search.lastSearchReady && !search.isSearching && !search.actionBusy && !search.profileOpen
 
 // The native projection resolves criteria from the persisted run or saved result, never the draft.
 sealed interface ProfileMatchContext {
@@ -57,10 +27,10 @@ sealed interface ProfileMatchContext {
 }
 
 internal fun executedProfileMatchContext(
-    response: SearchResponse?, ownerId: Long?, global: GlobalResultVisibility = GlobalResultVisibility(),
+    response: SearchResponse?, ownerId: Long?,
 ): ProfileMatchContext? =
     if (response == null || ownerId == null) null
-    else ProfileMatchContext.Run(response.searchRunId, ownerId, global.effective(response.local))
+    else ProfileMatchContext.Run(response.searchRunId, ownerId, response.local)
 
 internal fun profileMatchContextForOwner(context: ProfileMatchContext?, ownerId: Long?): ProfileMatchContext? =
     if (ownerId == null) null else when (context) {
@@ -77,8 +47,6 @@ internal fun ProfileMatchContext?.encode(): String = when (this) {
         put("local", JSONObject().apply {
             put("video_only", local.videoOnly)
             put("photos_only", local.photosOnly)
-            put("hide_likes", local.hideLikes)
-            put("hide_dislikes", local.hideDislikes)
             put("image_mode", local.imageMode)
         })
     }.toString()
@@ -91,8 +59,7 @@ internal fun ProfileMatchContext?.encode(): String = when (this) {
 }
 
 internal fun defaultLocalVisibility() = LocalVisibility(
-    videoOnly = false, photosOnly = false, hideDislikes = true,
-    hideLikes = false, imageMode = "ALL",
+    videoOnly = false, photosOnly = false, imageMode = "ALL",
 )
 
 enum class AvailabilityMode(val label: String, val value: String?) {
@@ -138,18 +105,50 @@ internal fun SearchUiState.headerAvailability(): AvailabilityMode =
     response?.query?.let { availabilityMode(decodeSelectedFilters(it.filtersJson)) }
         ?: availabilityMode(selectedFilters)
 
+internal suspend fun loadLastSearchDraft(
+    state: MutableStateFlow<SearchUiState>,
+    readLast: suspend () -> SavedSearchDefinition?,
+    canApply: () -> Boolean,
+): Boolean {
+    try {
+        val definition = readLast() ?: return false
+        if (!canApply()) return false
+        val draft = SearchDraft.from(definition.query, definition.local)
+        state.update { draft.applyTo(it) }
+        return true
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: Exception) {
+        // CoreStore records diagnostics; a missing or unreadable last search keeps defaults.
+        return false
+    } finally {
+        state.update { it.copy(lastSearchReady = true) }
+    }
+}
+
+internal suspend fun persistLastSearch(
+    query: SearchRequest,
+    local: LocalVisibility,
+    saveLast: suspend (SearchRequest, LocalVisibility) -> SavedSearchDefinition,
+) {
+    try {
+        saveLast(query, local)
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: Exception) {
+        // CoreStore records diagnostics; failing to persist must not fail an accepted search run.
+    }
+}
+
 internal suspend fun refreshSearchFilters(
     state: MutableStateFlow<SearchUiState>,
     current: () -> Boolean,
     readCatalog: suspend () -> SourceFilterCatalog,
-    readFrequent: suspend () -> List<FrequentFilter>,
 ) {
     try {
-        // The source catalog is packaged in Rust; only usage counts depend on committed searches.
         val catalog = state.value.filterCatalog ?: readCatalog()
-        val frequent = readFrequent()
         if (current()) state.update {
-            it.copy(filterCatalog = catalog, frequentFilters = frequent, filterError = null)
+            it.copy(filterCatalog = catalog, filterError = null)
         }
     } catch (cancel: CancellationException) {
         throw cancel
@@ -160,19 +159,122 @@ internal suspend fun refreshSearchFilters(
     }
 }
 
+internal fun searchProgressLabel(state: SearchUiState): String? = when {
+    state.searchCancelling -> "Wird beendet …"
+    state.loadingPages && state.totalPages > 0u ->
+        "Seite ${state.currentPage} von ${state.totalPages}"
+    state.loadingPages && state.currentPage > 0u ->
+        "Seite ${state.currentPage} …"
+    state.loading -> "Suche läuft …"
+    else -> null
+}
+
+internal fun searchPartialLabel(response: SearchResponse?): String? {
+    if (response == null || (!response.partial && response.radiusVerified)) return null
+    val pages = if (response.totalPages > 0u) {
+        "Teilergebnis (${response.fetchedPages} von ${response.totalPages} Seiten)"
+    } else {
+        "Teilergebnis (${response.fetchedPages} Seiten)"
+    }
+    return if (!response.radiusVerified) "$pages · Radius nicht bestätigt" else pages
+}
+
 internal fun SearchUiState.beginRun(attemptId: Long = searchAttemptId + 1): SearchUiState = copy(
-    searchAttemptId = attemptId, loading = true, searchCancelling = false, error = null, profileRead = null, profileOpen = false,
+    searchAttemptId = attemptId, loading = true, loadingPages = false, searchCancelling = false,
+    currentPage = 0u, totalPages = 0u, error = null, profileRead = null, profileOpen = false,
     profileRetryFromArchive = false, profileSourceRetryAllowed = false, retryProfileListingId = null,
 )
 
 internal fun SearchUiState.endRun(errorMessage: String? = null): SearchUiState =
-    copy(loading = false, searchCancelling = false, error = errorMessage)
+    copy(loading = false, loadingPages = false, searchCancelling = false,
+        currentPage = 0u, totalPages = 0u, error = errorMessage)
 
 internal fun SearchUiState.acceptRun(
     run: SearchResponse,
     cards: List<DiscoveryCard>,
-): SearchUiState = copy(loading = false, searchCancelling = false, error = null, response = run,
+): SearchUiState = copy(loading = false, loadingPages = false, searchCancelling = false,
+    currentPage = run.fetchedPages, totalPages = run.totalPages, error = null, response = run,
     activeCards = cards, activeProjectionPending = false, activeProjectionError = null)
+
+internal fun SearchUiState.acceptPageStep(
+    step: SearchPageStep,
+    cards: List<DiscoveryCard>?,
+    openDiscovery: Boolean = false,
+): SearchUiState = copy(
+    loading = false,
+    loadingPages = step.hasMore,
+    searchCancelling = if (step.hasMore) searchCancelling else false,
+    currentPage = step.currentPage,
+    totalPages = step.totalPages,
+    openDiscoveryEvent = if (openDiscovery) openDiscoveryEvent + 1 else openDiscoveryEvent,
+    error = null,
+    response = step.response,
+    activeCards = cards ?: activeCards,
+    activeProjectionPending = if (cards != null) false else activeProjectionPending,
+    activeProjectionError = if (cards != null) null else activeProjectionError,
+)
+
+internal suspend fun runPagedSearch(
+    session: SearchSessionClient,
+    accepted: () -> Boolean,
+    onFirstPage: suspend (SearchPageStep) -> Unit,
+    onNextPage: suspend (SearchPageStep) -> Unit,
+    onPartial: suspend (SearchPageStep) -> Unit,
+    onFirstPageError: suspend (Exception) -> Unit,
+    onPageError: suspend (Exception) -> Unit,
+): Boolean {
+    var firstCommitted = false
+    var completed = false
+    try {
+        val first = session.fetchFirstPage()
+        firstCommitted = true
+        if (!accepted()) {
+            val partial = withContext(NonCancellable) { session.finishPartial() }
+            completed = true
+            withContext(NonCancellable) { onPartial(partial) }
+            return true
+        }
+        onFirstPage(first)
+        var step = first
+        while (step.hasMore) {
+            if (!accepted()) {
+                val partial = withContext(NonCancellable) { session.finishPartial() }
+                completed = true
+                withContext(NonCancellable) { onPartial(partial) }
+                return true
+            }
+            step = session.fetchNextPage()
+            if (step.hasMore && !accepted()) {
+                val partial = withContext(NonCancellable) { session.finishPartial() }
+                completed = true
+                withContext(NonCancellable) { onPartial(partial) }
+                return true
+            }
+            onNextPage(step)
+        }
+        completed = true
+        return true
+    } catch (cancellation: CancellationException) {
+        if (firstCommitted && !completed) {
+            val partial = withContext(NonCancellable) { session.finishPartial() }
+            completed = true
+            withContext(NonCancellable) { onPartial(partial) }
+        }
+        throw cancellation
+    } catch (failure: Exception) {
+        if (firstCommitted && !completed) {
+            val partial = withContext(NonCancellable) { session.finishPartial() }
+            completed = true
+            withContext(NonCancellable) { onPartial(partial) }
+            onPageError(failure)
+            return true
+        }
+        onFirstPageError(failure)
+        return false
+    } finally {
+        session.close()
+    }
+}
 
 internal fun SearchUiState.applyDraftChange(next: SearchUiState): SearchUiState =
     next.copy(response = response, activeCards = activeCards, error = null,
@@ -222,27 +324,6 @@ internal data class SearchDraft(
     }
 }
 
-internal fun searchCountLabel(
-    state: SearchUiState, draft: SearchDraft, previewMatches: Boolean, allowLastRun: Boolean = true,
-): String {
-    val sourceCount = state.preview?.takeIf {
-        previewMatches && !state.previewLoading && state.previewError == null && it.radiusVerified
-    }?.serverCount
-    if (sourceCount != null) return "$sourceCount laut Quelle"
-    val response = state.response
-    if (allowLastRun && response != null &&
-        SearchDraft.from(response.query, response.local) == draft.copy(city = draft.city.trim())) {
-        return when {
-            state.activeProjectionPending -> "Lokale Treffer werden aktualisiert"
-            state.activeProjectionError != null -> "Lokale Treffer unbekannt"
-            else -> "${state.activeCards.size} zuletzt lokal"
-        }
-    }
-    return if (previewMatches && state.previewLoading) "Quellzahl wird geprüft"
-    else "Quellzahl unbekannt"
-}
-
-
 internal data class DetailRetryAction(
     val session: Long,
     val listingId: Long,
@@ -254,45 +335,6 @@ internal fun SearchUiState.detailRetryAction(): DetailRetryAction? {
     if (!profileOpen) return null
     val listing = retryProfileListingId ?: return null
     return DetailRetryAction(profileSessionId, listing, profileSourceRetryAllowed, profileRetryAttempt)
-}
-
-internal sealed interface ProfileIdentityToken {
-    val listingId: Long
-    val ownerId: Long
-    val snapshotId: Long
-    val projectionRevision: Long
-    val preference: de.justify87.ladiesexplorer.core.Preference
-    val favorite: Boolean
-    val candidates: List<de.justify87.ladiesexplorer.core.IdentityCandidate>
-}
-
-/** Capture evidence from rendered detail, never at confirmation time. */
-internal data class DetailIdentityToken(
-    val sessionId: Long,
-    override val listingId: Long,
-    override val ownerId: Long,
-    override val snapshotId: Long,
-    override val projectionRevision: Long,
-    override val preference: de.justify87.ladiesexplorer.core.Preference,
-    override val favorite: Boolean,
-    override val candidates: List<de.justify87.ladiesexplorer.core.IdentityCandidate>,
-) : ProfileIdentityToken
-
-internal fun SearchUiState.detailIdentityToken(): DetailIdentityToken? {
-    if (!profileOpen || loading) return null
-    val current = profileRead ?: return null
-    return DetailIdentityToken(profileSessionId, current.profile.listingId, current.identity.personId,
-        current.profile.snapshotId, current.revision, current.person.preference, current.person.favorite, current.candidates)
-}
-
-internal fun SearchUiState.currentIdentityConfirmationOwner(
-    token: DetailIdentityToken,
-    targetPersonId: Long,
-    discoveryBusy: Boolean,
-): Long? {
-    if (discoveryBusy || actionBusy || detailIdentityToken() != token) return null
-    if (token.ownerId == targetPersonId || identityCandidates.none { it.personId == targetPersonId }) return null
-    return token.ownerId
 }
 
 /** A stale or failed local projection invalidates every rendered capability before recovery. */

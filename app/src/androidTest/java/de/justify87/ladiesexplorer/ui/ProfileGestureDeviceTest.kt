@@ -135,7 +135,7 @@ class ProfileGestureDeviceTest {
                 Box(Modifier.requiredWidth(320.dp)) {
                     ProfileMediaHero(media, 360.dp, modifier = Modifier.testTag("prepared-hero"),
                         actionsEnabled = actions, isCurrent = { actions },
-                        selection = remember { ProfileMediaSelection() }, actionToken = null,
+                        selection = remember { ProfileMediaSelection() }, profile = null,
                         compact = false, preparedMedia = prepared, presentationOwner = "same-owner",
                         onVisual = { visual = it })
                 }
@@ -170,15 +170,16 @@ class ProfileGestureDeviceTest {
                             ProfileMediaItem("VIDEO", "", null, 1u)),
                         height = 360.dp, modifier = Modifier.testTag("hero"),
                         actionsEnabled = true, isCurrent = { current }, selection = remember { ProfileMediaSelection() },
-                        actionToken = null, compact = false,
-                        favorite = favorites % 2 == 1, onFavorite = { favorites++ },
+                        profile = null, compact = false,
+                        preference = if (favorites % 2 == 1) Preference.FAVORITE else Preference.NONE,
+                        onFavorite = { favorites++ },
                         onSwipe = { decisions.add(it) })
                 }
             }
         }
         val hero = rule.onNodeWithTag("hero")
-        val favorite = rule.onNodeWithContentDescription("Als Favorit speichern")
-        favorite.performTouchInput { click(center) }
+        val favControl = rule.onNodeWithContentDescription("Als Favorit speichern")
+        favControl.performTouchInput { click(center) }
         rule.onNodeWithContentDescription("Favorit entfernen").assertExists()
         rule.runOnIdle { assertEquals(1, favorites); assertTrue(decisions.isEmpty()); current = false }
         rule.onNodeWithContentDescription("Favorit entfernen").performClick()
@@ -214,7 +215,7 @@ class ProfileGestureDeviceTest {
                     Box(Modifier.requiredWidth(320.dp)) {
                         ProfileMediaHero(media = media, height = 360.dp, modifier = Modifier.testTag("hero"),
                             actionsEnabled = true, isCurrent = { true }, selection = remember { ProfileMediaSelection() },
-                            actionToken = null, compact = false, onVisual = { visual = it })
+                            profile = null, compact = false, onVisual = { visual = it })
                     }
                 }
             }
@@ -264,7 +265,7 @@ class ProfileGestureDeviceTest {
                     Box(Modifier.requiredWidth(heroWidth.dp)) {
                         ProfileMediaHero(media, 360.dp, Modifier.testTag("hero"),
                             actionsEnabled = true, isCurrent = { true }, selection = remember { ProfileMediaSelection() },
-                            actionToken = null, compact = false, projectionAvailable = projected, onVisual = {
+                            profile = null, compact = false, projectionAvailable = projected, onVisual = {
                                 if (it != null) assertEquals(it.media == media[0] && heroWidth == 320, it.geometry.cropped)
                                 visual = it
                             })
@@ -333,7 +334,8 @@ class ProfileGestureDeviceTest {
                             Modifier.fillMaxSize().testTag("outgoing"))
                         else ProfileMediaHero(listOf(first, second), 360.dp, Modifier.testTag("hero"),
                             actionsEnabled = true, isCurrent = { true }, selection = remember { ProfileMediaSelection() },
-                            actionToken = null, compact = false, favorite = favorites % 2 == 1,
+                            profile = null, compact = false,
+                            preference = if (favorites % 2 == 1) Preference.FAVORITE else Preference.NONE,
                             onFavorite = { favorites++ }, onSwipe = { decisions.add(it) }, onVisual = { visual = it })
                     }
                 }
