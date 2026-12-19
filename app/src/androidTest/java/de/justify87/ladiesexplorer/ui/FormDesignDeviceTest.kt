@@ -99,7 +99,7 @@ class FormDesignDeviceTest {
     }
 
     @Test fun editingSearchDraftDoesNotSubmitUntilExplicitSearch() {
-        val submitted = mutableListOf<SearchSubmitAction>()
+        val submitted = mutableListOf<SearchDraft>()
         rule.setContent {
             MaterialTheme(colorScheme = ladiesDarkColors) {
                 var search by remember { mutableStateOf(SearchUiState()) }
@@ -107,9 +107,9 @@ class FormDesignDeviceTest {
                     search = search, saved = SavedSearchUiState(),
                     canStartSearch = true, canEditDraft = true,
                     onDraftChange = { change -> search = change(SearchDraft.from(search)).applyTo(search) },
-                    onReset = { true }, onSaveDefault = {}, onPreviewStart = {}, onPreviewStop = {},
+                    onReset = {}, onSaveDefault = {}, onPreviewStart = {}, onPreviewStop = {},
                     onSearch = { submitted.add(it) }, onCancelSearch = {},
-                    onSave = {}, onName = {}, onCancelEdit = {}, generation = 12L,
+                    onSave = {}, onName = {}, onCancelEdit = {},
                     onProfile = {}, modifier = Modifier.width(360.dp).height(560.dp),
                 )
             }
@@ -119,8 +119,7 @@ class FormDesignDeviceTest {
         rule.onNodeWithText("Suchen").performClick()
         rule.runOnIdle {
             assertEquals(1, submitted.size)
-            assertEquals("Teststadt", submitted.single().draft.city)
-            assertEquals(12L, submitted.single().generation)
+            assertEquals("Teststadt", submitted.single().city)
         }
     }
 
@@ -137,12 +136,11 @@ class FormDesignDeviceTest {
                     onDraftChange = { change -> search = change(SearchDraft.from(search)).applyTo(search) },
                     onReset = {
                         search = (savedDraft ?: SearchDraft()).applyTo(search)
-                        true
                     },
                     onSaveDefault = { savedDraft = SearchDraft.from(search) },
                     onPreviewStart = {}, onPreviewStop = {}, onSearch = { submitted++ },
                     onCancelSearch = {}, onSave = {}, onName = {}, onCancelEdit = {},
-                    generation = 1L, onProfile = {}, modifier = Modifier.width(360.dp).height(560.dp),
+                    onProfile = {}, modifier = Modifier.width(360.dp).height(560.dp),
                 )
             }
         }
@@ -168,9 +166,9 @@ class FormDesignDeviceTest {
                     search = search, saved = SavedSearchUiState(),
                     canStartSearch = true, canEditDraft = true,
                     onDraftChange = { change -> search = change(SearchDraft.from(search)).applyTo(search) },
-                    onReset = { true }, onSaveDefault = {}, onPreviewStart = {}, onPreviewStop = {},
+                    onReset = {}, onSaveDefault = {}, onPreviewStart = {}, onPreviewStop = {},
                     onSearch = { submitted++ }, onCancelSearch = {},
-                    onSave = {}, onName = {}, onCancelEdit = {}, generation = 12L,
+                    onSave = {}, onName = {}, onCancelEdit = {},
                     onProfile = {}, modifier = Modifier.width(360.dp).height(560.dp),
                 )
             }
@@ -200,9 +198,9 @@ class FormDesignDeviceTest {
                     SearchScreen(
                         search = SearchUiState(), saved = SavedSearchUiState(),
                         canStartSearch = true, canEditDraft = true,
-                        onDraftChange = {}, onReset = { true }, onSaveDefault = {}, onPreviewStart = {}, onPreviewStop = {},
+                        onDraftChange = {}, onReset = {}, onSaveDefault = {}, onPreviewStart = {}, onPreviewStop = {},
                         onSearch = {}, onCancelSearch = {}, onSave = {}, onName = {}, onCancelEdit = {},
-                        generation = 1L, onProfile = {}, modifier = Modifier.width(360.dp).height(560.dp),
+                        onProfile = {}, modifier = Modifier.width(360.dp).height(560.dp),
                     )
                 }
             }

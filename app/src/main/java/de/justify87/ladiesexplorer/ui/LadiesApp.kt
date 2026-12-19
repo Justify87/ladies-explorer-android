@@ -191,10 +191,6 @@ fun LadiesApp(
     }
 
     val pane = saved.pane
-    val renderedPaneAction = SavedSearchPaneAction(saved.actionGeneration)
-    val draftAction = SearchDraftEditAction(discovery.actionGeneration, saved.actionGeneration)
-    val renderedEditorAction = saved.editor?.let { SavedEditorAction(it, saved.actionGeneration) }
-    val searchCancelAction = SearchCancelAction(ProfileActionSurface.SEARCH, discovery.actionGeneration, search.searchAttemptId)
     LaunchedEffect(savedSearchRouteVisible, lifecycle) {
         viewModel.savedSearch.setVisible(savedSearchRouteVisible &&
             lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
@@ -271,9 +267,8 @@ fun LadiesApp(
                     backEnabled = saved.operation != SavedOperation.Write,
                 ) {
                     if (route.root == RootDestination.Discover && route.discovery == DiscoverMode.Grid) {
-                        val refreshAction = GridRefreshAction(search.response?.searchRunId, discovery.actionGeneration)
-                        ShellIconButton(onClick = { viewModel.refreshRenderedGrid(refreshAction) },
-                            enabled = gridRefreshMatches(discovery, search, refreshAction)) {
+                        ShellIconButton(onClick = viewModel::refreshRenderedGrid,
+                            enabled = discoveryIdle(discovery, search)) {
                             Icon(Icons.Default.Refresh, contentDescription = "Aktualisieren")
                         }
                     } else if (route.root != RootDestination.Search && route.root != RootDestination.Discover) {
@@ -283,14 +278,13 @@ fun LadiesApp(
                         }
                     }
                     if (route.root == RootDestination.Discover && route.discovery != DiscoverMode.Swipe) {
-                        val availabilityAction = search.discoveryAvailabilityAction(discovery.actionGeneration, actionSurface)
                         AvailabilityQuickChoice(search.headerAvailability(),
-                            discoveryAvailabilityMatches(discovery, search, availabilityAction) &&
+                            discoveryIdle(discovery, search) && search.defaultReady && !search.defaultSaving &&
                                 !home.loading && !saved.busy,
-                            availabilityAction, { viewModel.runDiscoveryAvailability(availabilityAction, it) })
+                            null, viewModel::runDiscoveryAvailability)
                     }
                     if (route.root == RootDestination.Search && pane == SearchPane.Filters) {
-                        ShellIconButton(onClick = { viewModel.savedSearch.open(renderedPaneAction) },
+                        ShellIconButton(onClick = { viewModel.savedSearch.open() },
                             enabled = !search.loading && !saved.blockingNavigation && !home.loading && !discovery.busy) {
                             BadgedBox(badge = { if (saved.searches.any { it.unreadNewResults }) Badge() }) {
                                 Icon(Icons.Default.Bookmarks, contentDescription = if (saved.searches.any { it.unreadNewResults })
@@ -337,8 +331,6 @@ fun LadiesApp(
                 when (route.root) {
                     RootDestination.Discover -> Column(modifier = modifier) {
                         if (route.discovery == DiscoverMode.Swipe) {
-                            val cancelAction = SearchCancelAction(ProfileActionSurface.NONE,
-                                discovery.actionGeneration, search.searchAttemptId, discovery.swipeSessionId)
                             DiscoverScreen(
                                 state = discovery,
                                 notes = notes,
@@ -361,7 +353,7 @@ fun LadiesApp(
                                 },
                                 availabilityEnabled = !search.loading && !home.loading && !discovery.busy && !saved.busy,
                                 onAvailability = viewModel::runSwipeAvailability,
-                                onCancelSearch = { viewModel.cancelActiveSearch(cancelAction) },
+                                onCancelSearch = viewModel::cancelActiveSearch,
                                 onRefresh = viewModel::refreshSwipe,
                                 onReset = viewModel::resetSwipe,
                                 onUndo = viewModel::undoSwipe,
@@ -381,8 +373,6 @@ fun LadiesApp(
                             )
                         } else if (route.discovery == DiscoverMode.Grid) {
                             key(search.response?.searchRunId) {
-                                val cancelAction = SearchCancelAction(ProfileActionSurface.GRID,
-                                    discovery.actionGeneration, search.searchAttemptId)
                                 DiscoveryGridScreen(
                                     discovery = discovery,
                                     search = search,
@@ -390,8 +380,8 @@ fun LadiesApp(
                                     onDecision = viewModel::chooseGridPreference,
                                     onUndo = viewModel::undoGridPreference,
                                     touchGate = profileTouchGate,
-                                    onProfile = { action ->
-                                        if (route == renderedRoute && viewModel.openGridProfile(action)) {
+                                    onProfile = { card ->
+                                        if (route == renderedRoute && viewModel.openGridProfile(card)) {
                                             profileTouchGate.invalidate()
                                             route = route.openSwipe()
                                         }
@@ -403,24 +393,21 @@ fun LadiesApp(
                                             route = route.select(mode)
                                         }, Modifier)
                                     },
-                                    onCancelSearch = { viewModel.cancelActiveSearch(cancelAction) },
+                                    onCancelSearch = viewModel::cancelActiveSearch,
                                     modifier = Modifier.weight(1f),
                                 )
                             }
                         } else {
-                            val cancelAction = SearchCancelAction(ProfileActionSurface.MAP,
-                                discovery.actionGeneration, search.searchAttemptId)
                             key(search.response?.searchRunId) {
                                 MapScreen(
                                     state = map,
                                     search = search,
-                                    onCancelSearch = { viewModel.cancelActiveSearch(cancelAction) },
+                                    onCancelSearch = viewModel::cancelActiveSearch,
                                     onCancel = viewModel::cancelRenderedMapResolution,
                                     membershipCurrent = map.membership != null &&
                                         map.membership == currentMapMembership(discovery, search),
-                                    generation = discovery.actionGeneration,
-                                    onProfile = { action ->
-                                        if (route == renderedRoute && viewModel.openMapProfile(action)) {
+                                    onProfile = { profile ->
+                                        if (route == renderedRoute && viewModel.openMapProfile(profile)) {
                                             profileTouchGate.invalidate()
                                             route = route.openSwipe()
                                         }
@@ -447,38 +434,33 @@ fun LadiesApp(
                         controller = viewModel.savedSearch, modifier = modifier)
                     SearchPane.SavedResults -> key(saved.result?.id) {
                         SavedSearchResultsScreen(saved, !discovery.busy && !search.loading && !home.loading,
-                            generation = discovery.actionGeneration,
                             onMore = viewModel.savedSearch::more, onRetry = viewModel.savedSearch::retryResults,
-                            onAcknowledge = viewModel.savedSearch::acknowledge,
+                            onAcknowledge = { id, revision -> viewModel.savedSearch.acknowledge(id, revision, fromResults = true) },
                             onOpen = viewModel::openSavedSearchProfile, modifier = modifier)
                     }
                     else -> SearchScreen(
                         search = search, saved = saved,
                         canStartSearch = !home.loading && !discovery.busy,
-                        canEditDraft = searchDraftEditMatches(discovery, search, saved, draftAction),
+                        canEditDraft = searchEditable(search, saved),
                         onDraftChange = if (pane == SearchPane.SavedEditor) {
-                            { change ->
-                                renderedEditorAction?.let { viewModel.savedSearch.editDraft(it, change) }
-                                Unit
-                            }
-                        } else { change -> viewModel.editSearchDraft(draftAction, change) },
-                        onReset = { viewModel.resetSearchDraft(draftAction, SearchDraft.from(search)) },
-                        onSaveDefault = { viewModel.saveSearchDefault(draftAction, SearchDraft.from(search)) },
+                            viewModel.savedSearch::editDraft
+                        } else viewModel::editSearchDraft,
+                        onReset = viewModel::resetSearchDraft,
+                        onSaveDefault = viewModel::saveSearchDefault,
                         onPreviewStart = viewModel::beginPreview,
                         onPreviewStop = viewModel::endPreview,
                         onSearch = viewModel::submitSearch,
-                        onCancelSearch = { viewModel.cancelActiveSearch(searchCancelAction) },
+                        onCancelSearch = viewModel::cancelActiveSearch,
                         onSave = viewModel.savedSearch::saveEditor,
-                        onName = { name -> renderedEditorAction?.let { viewModel.savedSearch.editName(it, name) } },
-                        onCancelEdit = { renderedEditorAction?.let { viewModel.savedSearch.cancelEditor(it) } },
-                        generation = discovery.actionGeneration,
+                        onName = viewModel.savedSearch::editName,
+                        onCancelEdit = viewModel.savedSearch::cancelEditor,
                         onProfile = viewModel::openSearchResultProfile,
                         modifier = modifier,
                     )
                     } }
                     RootDestination.Saved -> SavedPeopleScreen(
                         state = discovery,
-                        controlsEnabled = savedPeopleControlMatches(discovery, search, discovery.savedPeopleControlAction()),
+                        controlsEnabled = discoveryIdle(discovery, search),
                         onKind = viewModel::selectSavedKind,
                         onSort = viewModel::selectSavedSort,
                         onRefresh = viewModel::refreshRenderedSavedPeople,
@@ -488,12 +470,10 @@ fun LadiesApp(
                         onLoadMore = viewModel::loadMoreSavedPeople,
                         onCheckAll = viewModel::checkAllSavedStatus,
                         onCheckSingle = viewModel::checkSingleSavedStatus,
-                        onCancelCheck = viewModel::cancelRenderedSavedStatus,
+                        onCancelCheck = viewModel::cancelSavedStatus,
                         modifier = modifier,
                     )
                     RootDestination.Settings -> {
-                        val replayAction = discovery.settingsReplayAction()
-                        val visibilityAction = discovery.settingsVisibilityAction()
                         SettingsScreen(
                             pane = route.settingsPane,
                             onOpenPane = { pane ->
@@ -503,13 +483,13 @@ fun LadiesApp(
                                     if (pane == SettingsPane.Diagnostics) viewModel.refresh()
                                 }
                             },
-                            globalVisibility = visibilityAction.expected,
-                            visibilityEnabled = !home.loading && settingsVisibilityMatches(discovery, search, visibilityAction),
-                            onGlobalVisibility = { viewModel.setSettingsGlobalVisibility(visibilityAction, it) },
+                            globalVisibility = discovery.globalVisibility,
+                            visibilityEnabled = !home.loading && discoveryIdle(discovery, search),
+                            onGlobalVisibility = viewModel::setSettingsGlobalVisibility,
                             state=home,
-                            replayLikes = replayAction.expected,
-                            replayEnabled = !home.loading && settingsReplayMatches(discovery, search, replayAction),
-                            onReplayLikes = { viewModel.setSettingsReplayLikes(replayAction, it) },
+                            replayLikes = discovery.replayLikes,
+                            replayEnabled = !home.loading && discoveryIdle(discovery, search),
+                            onReplayLikes = viewModel::setSettingsReplayLikes,
                             onRefresh=viewModel::refresh,
                             onSaveDiagnostics=onSaveDiagnostics,
                             onShareDiagnostics=onShareDiagnostics,

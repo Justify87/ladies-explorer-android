@@ -268,7 +268,7 @@ internal fun DiscoverScreen(
     val matchingRun = search.response?.searchRunId == state.activeRunId
     // Animation must not promote cards before the authoritative mutation.
     val cardIdentity = card?.let { it.listingId to it.personId }
-    var flight by remember(state.activeRunId, state.swipePresentationGeneration, started) { mutableStateOf<SwipeFlight?>(null) }
+    var flight by remember(state.activeRunId, state.swipePresentationRevision, started) { mutableStateOf<SwipeFlight?>(null) }
     var liveDrag by remember(cardIdentity) { mutableFloatStateOf(0f) }
     val motion = remember(flight) { Animatable(flight?.offset ?: 0f) }
     val latestState by rememberUpdatedState(state)
@@ -291,7 +291,7 @@ internal fun DiscoverScreen(
         flight = null
     }
     val transitioning = flight != null
-    key(state.activeRunId, state.swipePresentationGeneration, card?.listingId, card?.personId) {
+    key(state.activeRunId, state.swipePresentationRevision, card?.listingId, card?.personId) {
         val listState = rememberLazyListState()
         val capture = remember { SwipePresentationCapture() }
         var photoRequest by remember { mutableIntStateOf(0) }

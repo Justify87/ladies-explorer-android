@@ -55,7 +55,6 @@ data class DiscoverUiState(
     val savedRecent: SavedPersonPage? = null,
     val savedError: String? = null,
     val actionSurface: ProfileActionSurface = ProfileActionSurface.NONE,
-    val actionGeneration: Long = 0L,
     val mutationError: String? = null,
     val nextCursor: DiscoveryCursor? = null,
     val activeRunId: Long? = null,
@@ -71,7 +70,7 @@ data class DiscoverUiState(
     val canUndoSwipe: Boolean = false,
     val gridUndo: GridUndoReceipt? = null,
     val swipeRestore: SwipePresentation? = null,
-    val swipePresentationGeneration: Long = 0L,
+    val swipePresentationRevision: Long = 0L,
     val loadingMore: Boolean = false,
     val savedLoadingMore: Boolean = false,
     val savedRecentLoadingMore: Boolean = false,
@@ -88,7 +87,6 @@ data class MapUiState(
     val cancelling: Boolean = false,
     val membership: MapMembership? = null,
     val error: String? = null,
-    val actionGeneration: Long = 0L,
 )
 
 data class SearchUiState(
@@ -229,7 +227,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal fun setProfileActionSurface(surface: ProfileActionSurface) {
         _discoverState.update { state ->
             if (state.actionSurface == surface) state
-            else state.copy(actionSurface = surface, actionGeneration = state.actionGeneration + 1,
+            else state.copy(actionSurface = surface,
                 gridUndo = if (surface == ProfileActionSurface.GRID) state.gridUndo else null)
         }
     }
@@ -425,9 +423,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun searchAccepted(): Boolean = searchRun?.isCancelled == false
 
-    internal fun cancelActiveSearch(action: SearchCancelAction) {
-        if (searchRun == null ||
-            !searchCancelMatches(_discoverState.value, _searchUiState.value, savedSearch.state.value, swipeVisible, action)) return
+    internal fun cancelActiveSearch() {
+        val search = _searchUiState.value
+        if (searchRun == null || !search.loading || search.searchCancelling) return
         invalidateActiveSearch()
         _searchUiState.update { it.copy(searchCancelling = true) }
     }
@@ -513,27 +511,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    internal fun editSearchDraft(action: SearchDraftEditAction, change: (SearchDraft) -> SearchDraft) {
+    internal fun editSearchDraft(change: (SearchDraft) -> SearchDraft) {
         val current = _searchUiState.value
-        if (!searchDraftEditMatches(_discoverState.value, current, savedSearch.state.value, action)) return
+        if (!searchEditable(current, savedSearch.state.value)) return
         val draft = SearchDraft.from(current)
         val next = change(draft)
         if (draft == next) return
         _searchUiState.update { it.applyDraftChange(next.applyTo(it)).copy(defaultStatus = null) }
     }
 
-    internal fun resetSearchDraft(action: SearchDraftEditAction, renderedDraft: SearchDraft): Boolean {
-        if (!searchDraftResetMatches(_discoverState.value, _searchUiState.value, savedSearch.state.value,
-                action, renderedDraft)) return false
-        editSearchDraft(action) { defaultSearchDraft }
-        _discoverState.update { it.copy(actionGeneration = it.actionGeneration + 1) }
-        return true
-    }
+    internal fun resetSearchDraft() = editSearchDraft { defaultSearchDraft }
 
-    internal fun saveSearchDefault(action: SearchDraftEditAction, renderedDraft: SearchDraft) {
-        if (!searchDraftResetMatches(_discoverState.value, _searchUiState.value, savedSearch.state.value,
-                action, renderedDraft) || renderedDraft.city.isBlank()) return
-        _discoverState.update { it.copy(actionGeneration = it.actionGeneration + 1) }
+    internal fun saveSearchDefault() {
+        val renderedDraft = SearchDraft.from(_searchUiState.value)
+        if (!searchEditable(_searchUiState.value, savedSearch.state.value) || renderedDraft.city.isBlank()) return
         _searchUiState.update { it.copy(defaultSaving = true, defaultStatus = null) }
         viewModelScope.launch {
             try {
@@ -562,9 +553,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         runAvailability(mode)
     }
 
-    internal fun runDiscoveryAvailability(action: DiscoveryAvailabilityAction, mode: AvailabilityMode) {
-        if (hasProfileEditor ||
-            !discoveryAvailabilityMatches(_discoverState.value, _searchUiState.value, action)) return
+    internal fun runDiscoveryAvailability(mode: AvailabilityMode) {
+        val search = _searchUiState.value
+        if (hasProfileEditor || !search.defaultReady || search.defaultSaving ||
+            !discoveryIdle(_discoverState.value, search)) return
         runAvailability(mode)
     }
 
@@ -576,9 +568,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         startSearch(query, active?.local ?: draft.local)
     }
 
-    internal fun submitSearch(action: SearchSubmitAction) {
-        if (!searchSubmitMatches(_discoverState.value, _searchUiState.value, savedSearch.state.value, action)) return
-        startSearch(action.draft.request(), action.draft.local)
+    internal fun submitSearch(draft: SearchDraft) {
+        if (draft.city.isBlank()) return
+        startSearch(draft.request(), draft.local)
     }
 
     fun refreshSearchDefinitions() {
@@ -604,8 +596,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun startSearch(request: SearchRequest, local: LocalVisibility) {
         if (hasProfileEditor || searchRun != null ||!_searchUiState.value.defaultReady || _searchUiState.value.defaultSaving || _searchUiState.value.loading || savedSearch.state.value.busy || _uiState.value.loading || _discoverState.value.busy) return
         invalidateSwipeActions(invalidateProfiles = true)
-        // Revoke rendered actions even if this source run fails or is cancelled.
-        _discoverState.update { it.copy(actionGeneration = it.actionGeneration + 1) }
         cancelPreview()
         val control = RequestControl()
         val ticket = ++searchTicket
@@ -623,9 +613,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 discoveryEpoch++
                 _discoverState.update {
                     it.copy(cards = swipeSession.queue(cards, active = true), localCards = emptyList(), canUndoSwipe = false, gridUndo = null, swipeRestore = null,
-                        swipePresentationGeneration = it.swipePresentationGeneration + 1, nextCursor = null, activeRunId = result.searchRunId,
+                        swipePresentationRevision = it.swipePresentationRevision + 1, nextCursor = null, activeRunId = result.searchRunId,
                         loading = false, loadingMore = false,
-                        savedLoadingMore = false, savedRecentLoadingMore = false, error = null, actionGeneration = it.actionGeneration + 1)
+                        savedLoadingMore = false, savedRecentLoadingMore = false, error = null)
                 }
                 _searchUiState.update { it.acceptRun(result, cards) }
                 refreshMap()
@@ -677,7 +667,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (_mapState.value.membership != membership) {
                 cancelMapResolution()
                 _mapState.update { it.copy(membership = membership, overview = null, loading = false,
-                    error = null, actionGeneration = it.actionGeneration + 1) }
+                    error = null) }
             }
             return
         }
@@ -686,7 +676,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val discoveryError = _discoverState.value.error
         if (discoveryError != null) {
             _mapState.update { it.copy(membership = membership, overview = null, loading = false,
-                error = discoveryError, actionGeneration = it.actionGeneration + 1) }
+                error = discoveryError) }
             return
         }
         val control = RequestControl()
@@ -695,7 +685,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _mapState.update {
             val cached = it.overview.takeIf { _ -> it.membership == membership }
             it.copy(membership = membership, overview = cached, loading = cached == null,
-                resolving = true, cancelling = false, error = null, actionGeneration = it.actionGeneration + 1)
+                resolving = true, cancelling = false, error = null)
         }
         viewModelScope.launch {
             fun current() = epoch == mapEpoch && mapMembership() == membership
@@ -741,8 +731,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    internal fun cancelRenderedMapResolution(action: MapControlAction) {
-        if (mapCancelMatches(_mapState.value, _discoverState.value, _searchUiState.value, action)) {
+    internal fun cancelRenderedMapResolution() {
+        val map = _mapState.value
+        if (map.resolving && !map.cancelling) {
             mapUserCancelled = true
             cancelMapResolution()
         }
@@ -751,7 +742,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun cancelMapResolution() {
         val control = mapControl ?: return
         control.cancel()
-        _mapState.update { it.copy(cancelling = true, actionGeneration = it.actionGeneration + 1) }
+        _mapState.update { it.copy(cancelling = true) }
     }
 
     internal fun setLocationPreparationActive(active: Boolean) {
@@ -784,27 +775,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             savedWindows.limits(state.savedKind, state.savedSort))
     }
 
-    private fun admitsSavedPeopleControl(action: SavedPeopleControlAction): Boolean =
-        savedPeopleControlMatches(_discoverState.value, _searchUiState.value, action)
-
-    internal fun selectSavedKind(action: SavedPeopleControlAction, kind: SavedPersonKind) {
-        if (!admitsSavedPeopleControl(action) || action.kind == kind) return
-        _discoverState.update { it.copy(savedKind = kind, savedPage = null, savedRecent = null,
-            actionGeneration = it.actionGeneration + 1) }
+    internal fun selectSavedKind(kind: SavedPersonKind) {
+        if (_discoverState.value.savedKind == kind) return
+        _discoverState.update { it.copy(savedKind = kind, savedPage = null, savedRecent = null) }
         refreshDiscovery()
     }
 
-    internal fun selectSavedSort(action: SavedPeopleControlAction, sort: SavedPersonSort) {
-        if (!admitsSavedPeopleControl(action) || action.sort == sort) return
-        _discoverState.update { it.copy(savedSort = sort, savedPage = null, savedRecent = null,
-            actionGeneration = it.actionGeneration + 1) }
+    internal fun selectSavedSort(sort: SavedPersonSort) {
+        if (_discoverState.value.savedSort == sort) return
+        _discoverState.update { it.copy(savedSort = sort, savedPage = null, savedRecent = null) }
         refreshDiscovery()
     }
 
-    internal fun refreshRenderedSavedPeople(action: SavedPeopleControlAction) {
-        if (!admitsSavedPeopleControl(action)) return
-        _discoverState.update { it.copy(actionGeneration = it.actionGeneration + 1) }
-        refreshDiscovery()
+    internal fun refreshRenderedSavedPeople() = refreshDiscovery()
     }
 
     private suspend fun projectDiscovery(epoch: Long): Boolean {
@@ -828,10 +811,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshDiscovery() = refreshDiscoveryAfter(null)
 
-    internal fun refreshRenderedGrid(action: GridRefreshAction) {
-        if (!gridRefreshMatches(_discoverState.value, _searchUiState.value, action)) return
-        _discoverState.update { it.copy(actionGeneration = it.actionGeneration + 1) }
-        refreshDiscovery()
+    internal fun refreshRenderedGrid() {
+        if (discoveryIdle(_discoverState.value, _searchUiState.value)) refreshDiscovery()
     }
 
     internal fun refreshSwipe(token: SwipeDeckToken) {
@@ -859,16 +840,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    internal fun loadMoreDiscovery(action: GridPageAction) {
-        if (!gridPageMatches(_discoverState.value, _searchUiState.value, action)) return
-        loadMoreLocalDiscovery(action.cursor)
-    }
-
-    private fun loadMoreLocalDiscovery(cursor: DiscoveryCursor) {
-        if (!localDiscoveryPageMatches(_discoverState.value, _searchUiState.value, cursor)) return
+    internal fun loadMoreDiscovery(cursor: DiscoveryCursor) {
+        val state = _discoverState.value
+        val search = _searchUiState.value
+        if (state.activeRunId != null || search.response != null || state.nextCursor != cursor ||
+            state.loadingMore || !discoveryIdle(state, search)) return
         val epoch = discoveryEpoch
         _discoverState.update {
-            it.copy(loadingMore = true, error = null, actionGeneration = it.actionGeneration + 1)
+            it.copy(loadingMore = true, error = null)
         }
         viewModelScope.launch {
             try {
@@ -878,8 +857,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         val membership = (it.localCards + page.cards).distinctBy { card -> card.personId }
                         val cards = swipeSession.queue(membership, active = false)
                         localWindow = maxOf(localWindow, membership.size)
-                        it.copy(cards = cards, localCards = membership, nextCursor = page.nextCursor, loadingMore = false,
-                            actionGeneration = it.actionGeneration + 1)
+                        it.copy(cards = cards, localCards = membership, nextCursor = page.nextCursor, loadingMore = false)
                     }
                     refreshMap()
                 }
@@ -896,23 +874,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    internal fun loadMoreSavedPeople(action: SavedPeoplePageAction) {
-        if (!savedPeoplePageMatches(_discoverState.value, _searchUiState.value, action)) return
-        val recent = action.watchlist
+    internal fun loadMoreSavedPeople(recent: Boolean) {
+        val state = _discoverState.value
+        val page = (if (recent) state.savedRecent else state.savedPage)
+        if (page == null || !page.hasMore || state.savedLoadingMore || state.savedRecentLoadingMore ||
+            !discoveryIdle(state, _searchUiState.value)) return
+        val kind = state.savedKind
+        val sort = state.savedSort
         val epoch = discoveryEpoch
-        savedWindows.requestMore(action.kind, action.sort, recent, action.page.rows.size)
-        val limits = savedWindows.limits(action.kind, action.sort)
+        savedWindows.requestMore(kind, sort, recent, page.rows.size)
+        val limits = savedWindows.limits(kind, sort)
         _discoverState.update {
             it.copy(savedLoadingMore = !recent, savedRecentLoadingMore = recent, savedError = null)
         }
         viewModelScope.launch {
             try {
-                val next = core.savedPeopleWindow(action.kind, action.sort, limits)
+                val next = core.savedPeopleWindow(kind, sort, limits)
                 if (epoch == discoveryEpoch) {
                     _discoverState.update {
                         it.copy(savedPage = next.regular, savedRecent = next.recent,
-                            savedLoadingMore = false, savedRecentLoadingMore = false,
-                            actionGeneration = it.actionGeneration + 1)
+                            savedLoadingMore = false, savedRecentLoadingMore = false)
                     }
                 }
             } catch (cancel: CancellationException) {
@@ -936,7 +917,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         swipeSession.reset()
         invalidateSwipeActions(invalidateProfiles = true)
         _discoverState.update { it.copy(canUndoSwipe = false, swipeRestore = null,
-            swipePresentationGeneration = it.swipePresentationGeneration + 1) }
+            swipePresentationRevision = it.swipePresentationRevision + 1) }
         refreshDiscovery()
     }
 
@@ -945,23 +926,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         applyReplayLikes(replay)
     }
 
-    internal fun setSettingsReplayLikes(action: SettingsReplayAction, replay: Boolean) {
+    internal fun setSettingsReplayLikes(replay: Boolean) {
         if (hasProfileEditor || swipeVisible || _uiState.value.loading ||
-            !settingsReplayMatches(_discoverState.value, _searchUiState.value, action)) return
+            !discoveryIdle(_discoverState.value, _searchUiState.value)) return
         applyReplayLikes(replay)
     }
 
-    internal fun setSettingsGlobalVisibility(action: SettingsVisibilityAction, value: GlobalResultVisibility) {
+    internal fun setSettingsGlobalVisibility(value: GlobalResultVisibility) {
         if (hasProfileEditor || swipeVisible || _uiState.value.loading ||
-            !settingsVisibilityMatches(_discoverState.value, _searchUiState.value, action) ||
-            action.expected == value) return
+            !discoveryIdle(_discoverState.value, _searchUiState.value) ||
+            _discoverState.value.globalVisibility == value) return
         invalidateSwipeActions(clearMergeNotice = false)
         core.setGlobalResultVisibility(value)
         // Old results must not become actionable under the newly confirmed policy.
         if (_searchUiState.value.response != null) {
             _searchUiState.update { it.copy(activeProjectionPending = true, activeProjectionError = null) }
         }
-        _discoverState.update { it.copy(globalVisibility = value, actionGeneration = it.actionGeneration + 1) }
+        _discoverState.update { it.copy(globalVisibility = value) }
         refreshDiscovery()
     }
 
@@ -984,7 +965,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 canUndoSwipe = true, swipeRestore = null)
         }
         val state = _discoverState.value
-        if (state.cards.size < 10) state.nextCursor?.let(::loadMoreLocalDiscovery)
+        if (state.cards.size < 10) state.nextCursor?.let(::loadMoreDiscovery)
     }
 
     /** A committed write and failed projection are distinct outcomes. */
@@ -1073,25 +1054,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _discoverState.update { it.copy(swipeRestore = null) }
     }
 
-    internal fun chooseGridPreference(action: GridLikeAction, target: Preference) {
+    internal fun chooseGridPreference(card: DiscoveryCard, target: Preference) {
         val state = _discoverState.value
-        val search = _searchUiState.value
-        if (hasProfileEditor || !gridActionMatches(state, search, action)) return
-        val card = action.card
-        if (card.preference == target) return
+        if (hasProfileEditor || !discoveryIdle(state, _searchUiState.value) || card.preference == target) return
+        val runId = state.activeRunId
         mutateDiscovery("Entscheidung konnte nicht gespeichert werden", write = {
             val before = core.setSwipePreference(card.listingId, card.preference, target)
             _discoverState.update {
-                if (it.actionSurface == ProfileActionSurface.GRID && it.activeRunId == action.runId)
-                    it.copy(gridUndo = GridUndoReceipt(action.runId, card.listingId, card.personId, before, target))
+                if (it.actionSurface == ProfileActionSurface.GRID && it.activeRunId == runId)
+                    it.copy(gridUndo = GridUndoReceipt(runId, card.listingId, card.personId, before, target))
                 else it
             }
         }, retainGridUndo = true)
     }
 
-    internal fun undoGridPreference(action: GridUndoAction) {
-        if (hasProfileEditor || !gridUndoMatches(_discoverState.value, _searchUiState.value, action)) return
-        val receipt = action.receipt
+    internal fun undoGridPreference() {
+        val receipt = _discoverState.value.gridUndo
+        if (receipt == null || hasProfileEditor || !discoveryIdle(_discoverState.value, _searchUiState.value)) return
         mutateDiscovery("Undo fehlgeschlagen", write = {
             undoSwipeStep(receipt.step(), core::setSwipePreference, { core.profileIdentity(it).personId }) {
                 _discoverState.update { state -> state.copy(gridUndo = null) }
@@ -1101,19 +1080,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }, retainGridUndo = true)
     }
 
-    internal fun checkAllSavedStatus(action: SavedStatusBatchAction) {
-        if (!savedStatusBatchMatches(_discoverState.value, action) || _searchUiState.value.profileOpen) return
-        checkSavedStatus(null)
+    internal fun checkAllSavedStatus() {
+        if (discoveryIdle(_discoverState.value, _searchUiState.value)) checkSavedStatus(null)
     }
 
-    internal fun checkSingleSavedStatus(action: SavedPersonAction) {
-        val listingId = savedStatusTarget(_discoverState.value, _searchUiState.value, action) ?: return
-        checkSavedStatus(listingId)
-    }
-
-    internal fun cancelRenderedSavedStatus(action: SavedStatusCancelAction) {
-        if (!savedStatusCancelMatches(_discoverState.value, _searchUiState.value, action)) return
-        cancelSavedStatus()
+    internal fun checkSingleSavedStatus(row: SavedPersonRow) {
+        if (!discoveryIdle(_discoverState.value, _searchUiState.value)) return
+        checkSavedStatus(row.card?.listingId ?: return)
     }
 
     fun cancelSavedStatus() {
@@ -1161,9 +1134,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }, afterWrite = { refreshMap() }, recoverWriteFailure = { refreshMap() })
     }
 
-    internal fun choosePreference(action: SavedPersonAction, preference: Preference) {
-        if (!savedActionMatches(_discoverState.value, _searchUiState.value, action) || action.row.preference == preference) return
-        val row = action.row
+    internal fun choosePreference(row: SavedPersonRow, preference: Preference) {
+        if (!discoveryIdle(_discoverState.value, _searchUiState.value) || row.preference == preference) return
         mutateDiscovery("Entscheidung nicht gespeichert", write = {
             val listing = row.card?.listingId
             if (listing != null) core.setSwipePreference(listing, row.preference, preference)
@@ -1171,9 +1143,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         })
     }
 
-    internal fun toggleFavorite(action: SavedPersonAction) {
-        if (!savedActionMatches(_discoverState.value, _searchUiState.value, action)) return
-        val row = action.row
+    internal fun toggleFavorite(row: SavedPersonRow) {
+        if (!discoveryIdle(_discoverState.value, _searchUiState.value)) return
         mutateDiscovery("Favorit konnte nicht geändert werden", write = {
             val listing = row.card?.listingId
             if (listing != null) core.setListingFavorite(listing, !row.favorite)
@@ -1239,10 +1210,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         })
     }
 
-    internal fun openGridProfile(action: GridLikeAction): Boolean {
-        if (!gridActionMatches(_discoverState.value, _searchUiState.value, action)) return false
-        return openDiscoverySwipe(action.card.listingId, action.card.personId)
-    }
+    internal fun openGridProfile(card: DiscoveryCard): Boolean = openDiscoverySwipe(card.listingId, card.personId)
 
     private fun openDiscoverySwipe(listingId: Long, ownerId: Long): Boolean {
         val state = _discoverState.value
@@ -1257,37 +1225,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _discoverState.update {
             val queue = swipeSession.queue(membership, active = state.activeRunId != null)
             it.copy(cards = queue, swipeRestore = null,
-                swipePresentationGeneration = it.swipePresentationGeneration + 1,
+                swipePresentationRevision = it.swipePresentationRevision + 1,
                 localProfileReloadIds = it.localProfileReloadIds + swipeReadWindow(queue).map { card -> card.listingId })
         }
         return true
     }
 
-    internal fun openSavedPersonProfile(action: SavedPersonAction) {
-        if (!savedActionMatches(_discoverState.value, _searchUiState.value, action)) return
-        action.row.card?.let { loadProfile(it.listingId, action.row.personId) }
+    internal fun openSavedPersonProfile(row: SavedPersonRow) {
+        row.card?.let { loadProfile(it.listingId, row.personId) }
     }
 
-    internal fun openMapProfile(action: MapProfileOpenAction): Boolean {
-        if (!mapProfileOpenMatches(_mapState.value, _discoverState.value, _searchUiState.value, action)) return false
-        return openDiscoverySwipe(action.profile.listingId, action.profile.personId)
+    internal fun openMapProfile(profile: MapProfile): Boolean {
+        if (!mapProfileOpenable(_mapState.value, _discoverState.value, _searchUiState.value)) return false
+        return openDiscoverySwipe(profile.listingId, profile.personId)
     }
 
-    internal fun openSearchResultProfile(action: SearchResultOpenAction) {
-        if (savedSearch.state.value.pane != SearchPane.Filters ||
-            !searchResultOpenMatches(_searchUiState.value, _discoverState.value, action)) return
-        val response = _searchUiState.value.response?.takeIf { it.searchRunId == action.runId }
-        loadProfile(action.card.listingId, action.card.personId,
-            executedProfileMatchContext(response, action.card.personId, _discoverState.value.globalVisibility))
+    internal fun openSearchResultProfile(card: DiscoveryCard) {
+        if (savedSearch.state.value.pane != SearchPane.Filters) return
+        loadProfile(card.listingId, card.personId,
+            executedProfileMatchContext(_searchUiState.value.response, card.personId, _discoverState.value.globalVisibility))
     }
 
-    internal fun openSavedSearchProfile(action: SavedSearchProfileOpenAction) {
-        val current = _discoverState.value
-        if (current.actionSurface != ProfileActionSurface.SAVED_RESULTS ||
-            current.actionGeneration != action.generation || !savedSearch.admitsProfileOpen(action)) return
-        val listing = action.card.listingId ?: return
-        val person = action.card.personId ?: return
-        loadProfile(listing, person, ProfileMatchContext.Saved(action.window.id, person))
+    internal fun openSavedSearchProfile(card: SavedSearchCard) {
+        val window = savedSearch.state.value.result
+        if (window == null || !window.ready || _discoverState.value.actionSurface != ProfileActionSurface.SAVED_RESULTS) return
+        val listing = card.listingId ?: return
+        val person = card.personId ?: return
+        loadProfile(listing, person, ProfileMatchContext.Saved(window.id, person))
     }
 
     private fun loadProfile(listingId: Long, personId: Long, matchContext: ProfileMatchContext? = null) {

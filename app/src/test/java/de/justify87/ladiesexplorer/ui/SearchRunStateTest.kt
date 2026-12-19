@@ -224,128 +224,6 @@ class SearchRunStateTest {
         assertFalse(owner.release(first))
     }
 
-    @Test fun normalDraftEditsRequireCurrentFilterContextButAllowSequentialInput() {
-        val discovery = DiscoverUiState(actionSurface = ProfileActionSurface.SEARCH, actionGeneration = 7)
-        val saved = SavedSearchUiState(actionGeneration = 4)
-        val search = SearchUiState(city = "Dresden")
-        val action = SearchDraftEditAction(7, 4)
-        assertTrue(searchDraftEditMatches(discovery, search, saved, action))
-        assertTrue(searchDraftEditMatches(discovery, search.copy(city = "Berlin", radiusKm = 50u), saved, action))
-        assertFalse(searchDraftEditMatches(discovery.copy(actionSurface = ProfileActionSurface.NONE), search, saved, action))
-        assertFalse(searchDraftEditMatches(discovery.copy(actionSurface = ProfileActionSurface.GRID), search, saved, action))
-        assertFalse(searchDraftEditMatches(discovery.copy(actionGeneration = 8), search, saved, action))
-        assertFalse(searchDraftEditMatches(discovery, search, saved.copy(overview = true), action))
-        assertFalse(searchDraftEditMatches(discovery, search, saved.copy(actionGeneration = 5), action))
-        assertFalse(searchDraftEditMatches(discovery, search, saved.copy(operation = SavedOperation.Write), action))
-        assertFalse(searchDraftEditMatches(discovery, search.beginRun(), saved, action))
-        assertFalse(searchDraftEditMatches(discovery, search.copy(profileOpen = true), saved, action))
-        assertFalse(searchDraftEditMatches(discovery, search.copy(actionBusy = true), saved, action))
-        assertFalse(searchDraftEditMatches(discovery, search.copy(defaultReady = false), saved, action))
-        assertFalse(searchDraftEditMatches(discovery, search.copy(defaultSaving = true), saved, action))
-    }
-
-    @Test fun resetRequiresRenderedDraftAndRevokesOldEditContextWithoutChangingRun() {
-        val discovery = DiscoverUiState(actionSurface = ProfileActionSurface.SEARCH, actionGeneration = 7)
-        val saved = SavedSearchUiState(actionGeneration = 4)
-        val search = SearchUiState(city = "Dresden").acceptRun(response(1), listOf(card(1)))
-        val action = SearchDraftEditAction(7, 4)
-        val rendered = SearchDraft.from(search)
-        assertTrue(searchDraftResetMatches(discovery, search, saved, action, rendered))
-        assertFalse(searchDraftResetMatches(discovery, search.copy(city = "Berlin"), saved, action, rendered))
-        val blank = search.copy(city = "")
-        assertTrue(searchDraftResetMatches(discovery, blank, saved, action, SearchDraft.from(blank)))
-        val standard = SearchDraft(city = "Halle", radiusKm = 50u, selectedFilters = mapOf("haarfarbe" to setOf("Braun")),
-            local = defaultLocalVisibility().copy(hideLikes = true))
-        val reset = search.applyDraftChange(standard.applyTo(search))
-        val next = discovery.copy(actionGeneration = 8)
-        assertEquals(standard, SearchDraft.from(reset))
-        assertEquals(search.response, reset.response)
-        assertEquals(search.activeCards, reset.activeCards)
-        assertFalse(searchDraftEditMatches(next, reset, saved, action))
-        assertTrue(searchDraftEditMatches(next, reset, saved, action.copy(generation = 8)))
-    }
-
-    @Test fun submitSearchRejectsOldDraftSurfacePaneAndBusyState() {
-        val search = SearchUiState(city = "Dresden")
-        val discovery = DiscoverUiState(actionSurface = ProfileActionSurface.SEARCH, actionGeneration = 7)
-        val saved = SavedSearchUiState()
-        val action = SearchSubmitAction(SearchDraft.from(search), 7)
-        assertTrue(searchSubmitMatches(discovery, search, saved, action))
-        assertFalse(searchSubmitMatches(discovery, search.copy(city = "Berlin"), saved, action))
-        assertFalse(searchSubmitMatches(discovery, search.copy(local = search.local.copy(hideLikes = true)), saved, action))
-        assertFalse(searchSubmitMatches(discovery.copy(actionSurface = ProfileActionSurface.GRID), search, saved, action))
-        assertFalse(searchSubmitMatches(discovery.copy(actionGeneration = 8), search, saved, action))
-        assertFalse(searchSubmitMatches(discovery.copy(busy = true), search, saved, action))
-        assertFalse(searchSubmitMatches(discovery, search, saved.copy(overview = true), action))
-        assertFalse(searchSubmitMatches(discovery, search, saved.copy(operation = SavedOperation.Write), action))
-        assertFalse(searchSubmitMatches(discovery, search.copy(profileOpen = true), saved, action))
-        assertFalse(searchSubmitMatches(discovery, search.copy(actionBusy = true), saved, action))
-        assertFalse(searchSubmitMatches(discovery, search.beginRun(), saved, action))
-        val blank = search.copy(city = " ")
-        assertFalse(searchSubmitMatches(discovery, blank, saved, SearchSubmitAction(SearchDraft.from(blank), 7)))
-    }
-
-    @Test fun submitSearchAfterFailureOrCancelRequiresNewRenderedGeneration() {
-        val search = SearchUiState(city = "Dresden").acceptRun(response(1), listOf(card(1)))
-        val discovery = DiscoverUiState(actionSurface = ProfileActionSurface.SEARCH, actionGeneration = 7)
-        val saved = SavedSearchUiState()
-        val action = SearchSubmitAction(SearchDraft.from(search), 7)
-        val next = discovery.copy(actionGeneration = 8)
-        for (state in listOf(search.beginRun().endRun(), search.beginRun().endRun("offline"))) {
-            assertEquals(search.response, state.response)
-            assertFalse(searchSubmitMatches(next, state, saved, action))
-            assertTrue(searchSubmitMatches(next, state, saved, action.copy(generation = 8)))
-        }
-    }
-
-    @Test fun searchCancelRequiresCurrentRenderedSurfaceAndSwipeSession() {
-        val search = SearchUiState().beginRun()
-        val saved = SavedSearchUiState()
-        val grid = DiscoverUiState(actionSurface = ProfileActionSurface.GRID, actionGeneration = 7)
-        val gridAction = SearchCancelAction(ProfileActionSurface.GRID, 7, search.searchAttemptId)
-        assertTrue(searchCancelMatches(grid, search, saved, false, gridAction))
-        assertFalse(searchCancelMatches(grid, search.endRun(), saved, false, gridAction))
-        assertFalse(searchCancelMatches(grid, search.copy(searchCancelling = true), saved, false, gridAction))
-        assertFalse(searchCancelMatches(grid, search.copy(profileOpen = true), saved, false, gridAction))
-        val filters = grid.copy(actionSurface = ProfileActionSurface.SEARCH, actionGeneration = 8)
-        val filterAction = SearchCancelAction(ProfileActionSurface.SEARCH, 8, search.searchAttemptId)
-        assertFalse(searchCancelMatches(filters, search, saved, false, gridAction))
-        assertTrue(searchCancelMatches(filters, search, saved, false, filterAction))
-        assertFalse(searchCancelMatches(filters, search, saved.copy(overview = true), false, filterAction))
-        val swipe = grid.copy(actionSurface = ProfileActionSurface.NONE, actionGeneration = 9, swipeSessionId = 12)
-        val swipeAction = SearchCancelAction(ProfileActionSurface.NONE, 9, search.searchAttemptId, 12)
-        assertTrue(searchCancelMatches(swipe, search, saved, true, swipeAction))
-        assertFalse(searchCancelMatches(swipe, search, saved, false, swipeAction))
-        assertFalse(searchCancelMatches(swipe.copy(swipeSessionId = 13), search, saved, true, swipeAction))
-        assertFalse(searchCancelMatches(swipe, search, saved, true, swipeAction.copy(swipeSession = null)))
-        val map = grid.copy(actionSurface = ProfileActionSurface.MAP, actionGeneration = 10)
-        val mapAction = SearchCancelAction(ProfileActionSurface.MAP, 10, search.searchAttemptId)
-        assertTrue(searchCancelMatches(map, search, saved, false, mapAction))
-        assertFalse(searchCancelMatches(grid, search, saved, false, mapAction))
-        assertFalse(searchCancelMatches(map, search, saved, false, gridAction))
-        assertFalse(searchCancelMatches(map.copy(actionGeneration = 11), search, saved, false, mapAction))
-        assertFalse(searchCancelMatches(map, search.copy(searchCancelling = true), saved, false, mapAction))
-    }
-
-    @Test fun searchCancelCannotSignalReplacementRunAfterFailure() {
-        val saved = SavedSearchUiState()
-        val previous = SearchUiState().acceptRun(response(1), listOf(card(1)))
-        val first = 1L
-        val discovery = DiscoverUiState(actionSurface = ProfileActionSurface.SEARCH, actionGeneration = 7)
-        val oldAction = SearchCancelAction(ProfileActionSurface.SEARCH, 7, first)
-        assertTrue(searchCancelMatches(discovery, previous.beginRun(first), saved, false, oldAction))
-        val replacement = 2L
-        val current = discovery.copy(actionGeneration = 8)
-        for (state in listOf(previous.beginRun().endRun(), previous.beginRun().endRun("offline"))) {
-            val loading = state.beginRun(replacement)
-            assertFalse(searchCancelMatches(current, loading, saved, false, oldAction))
-            // A new surface snapshot paired with the old search snapshot must not authorize the replacement.
-            assertFalse(searchCancelMatches(current, loading, saved, false, oldAction.copy(generation = 8)))
-            assertTrue(searchCancelMatches(current, loading, saved, false, oldAction.copy(generation = 8, attemptId = replacement)))
-            assertEquals(previous.response, loading.response)
-        }
-    }
-
     @Test fun partialRunReplacesPreviousResultsWithoutInventingRadiusVerification() {
         val old = SearchUiState().acceptRun(response(1), listOf(card(1))).beginRun()
         val partial = response(2, partial = true)
@@ -354,33 +232,6 @@ class SearchRunStateTest {
         assertEquals(listOf(card(2)), state.activeCards)
         assertFalse(state.loading)
         assertFalse(state.searchCancelling)
-    }
-
-    @Test fun gridRefreshRequiresCurrentRenderedRunAndIdleVisibleSurface() {
-        val grid = DiscoverUiState(actionSurface = ProfileActionSurface.GRID, actionGeneration = 7, loading = false)
-        val local = SearchUiState()
-        val action = GridRefreshAction(null, 7)
-        assertTrue(gridRefreshMatches(grid, local, action))
-        assertFalse(gridRefreshMatches(grid.copy(actionSurface = ProfileActionSurface.NONE), local, action))
-        assertFalse(gridRefreshMatches(grid.copy(actionSurface = ProfileActionSurface.SAVED), local, action))
-        assertFalse(gridRefreshMatches(grid.copy(actionGeneration = 8), local, action))
-        assertFalse(gridRefreshMatches(grid.copy(busy = true), local, action))
-        assertFalse(gridRefreshMatches(grid.copy(loading = true), local, action))
-        assertFalse(gridRefreshMatches(grid, local.copy(profileOpen = true), action))
-        assertFalse(gridRefreshMatches(grid, local.copy(actionBusy = true), action))
-        assertFalse(gridRefreshMatches(grid, local.beginRun(), action))
-        assertTrue(gridRefreshMatches(grid.copy(loadingMore = true), local, action))
-
-        val active = local.acceptRun(response(1), listOf(card(1)))
-        val runAction = GridRefreshAction(1, 7)
-        assertTrue(gridRefreshMatches(grid, active, runAction))
-        assertFalse(gridRefreshMatches(grid, active, action))
-        assertFalse(gridRefreshMatches(grid, local, runAction))
-        assertFalse(gridRefreshMatches(grid, active.acceptRun(response(2), listOf(card(2))), runAction))
-        // The failed projection must remain retryable, but old callbacks must not.
-        val failed = grid.copy(actionGeneration = 8, error = "read failed")
-        assertFalse(gridRefreshMatches(failed, active, runAction))
-        assertTrue(gridRefreshMatches(failed, active, runAction.copy(generation = 8)))
     }
 
     @Test fun activeGridIsNotTheConsumedSwipeQueue() {
@@ -398,48 +249,6 @@ class SearchRunStateTest {
         assertTrue(discoveryMembership(discovery, SearchUiState()).isEmpty())
         val local = discovery.copy(activeRunId = null, localCards = rows)
         assertEquals(rows, discoveryMembership(local, SearchUiState()))
-    }
-
-    @Test fun gridPreferenceKeepsSharedMembershipAndUndoAdmission() {
-        val rows = listOf(card(1), card(2).copy(preference = Preference.DISLIKE, favorite = true))
-        val search = SearchUiState().acceptRun(response(1), rows)
-        val receipt = GridUndoReceipt(1L, 2L, rows[1].personId, Preference.NONE, Preference.DISLIKE)
-        val grid = DiscoverUiState(activeRunId = 1L, actionSurface = ProfileActionSurface.GRID,
-            actionGeneration = 7, gridUndo = receipt, loading = false)
-        val undo = GridUndoAction(receipt, 7)
-        assertEquals(rows, discoveryMembership(grid, search))
-        assertEquals(rows, currentMapMembership(grid, search)?.cards)
-        assertTrue(gridUndoMatches(grid, search, undo))
-        assertFalse(gridUndoMatches(grid.copy(actionGeneration = 8), search, undo))
-        assertFalse(gridUndoMatches(grid.copy(gridUndo = null), search, undo))
-        assertFalse(gridUndoMatches(grid.copy(busy = true), search, undo))
-        assertFalse(gridUndoMatches(grid.copy(actionSurface = ProfileActionSurface.MAP), search, undo))
-        assertFalse(gridUndoMatches(grid, search.acceptRun(response(2), rows), undo))
-        assertEquals("Unbewertet", gridPreferenceLabel(Preference.NONE))
-        assertEquals("Gefällt", gridPreferenceLabel(Preference.LIKE))
-        assertEquals("Gefällt nicht", gridPreferenceLabel(Preference.DISLIKE))
-    }
-
-    @Test fun gridLikeRejectsReplacedRowRunAndNavigationAndNeverReinterpretsClick() {
-        val row = card(2).copy(preference = Preference.DISLIKE)
-        val deck = DiscoverUiState(cards = listOf(row), localCards = listOf(row), actionSurface = ProfileActionSurface.GRID,
-            actionGeneration = 15, loading = false)
-        val local = SearchUiState()
-        val action = GridLikeAction(row, null, 15)
-        assertTrue(gridActionMatches(deck, local, action))
-        assertFalse(gridActionMatches(deck.copy(localCards = listOf(row.copy(preference = Preference.LIKE))), local, action))
-        assertFalse(gridActionMatches(deck.copy(localCards = listOf(row.copy(personId = 99L))), local, action))
-        assertFalse(gridActionMatches(deck.copy(actionGeneration = 16), local, action))
-        assertFalse(gridActionMatches(deck.copy(actionSurface = ProfileActionSurface.SAVED), local, action))
-        assertFalse(gridActionMatches(deck.copy(busy = true), local, action))
-        assertFalse(gridActionMatches(deck, local.copy(profileOpen = true), action))
-        val running = local.acceptRun(response(1), listOf(row))
-        val runAction = GridLikeAction(row, 1, 15)
-        val activeDeck = deck.copy(activeRunId = 1)
-        assertFalse(gridActionMatches(deck, running, runAction))
-        assertTrue(gridActionMatches(activeDeck, running, runAction))
-        assertFalse(gridActionMatches(activeDeck, running.acceptRun(response(2), listOf(row)), runAction))
-        assertFalse(gridActionMatches(deck, running, action))
     }
 
     @Test fun reprojectKeepsLoadedWindowAndUpdatedCursor() = runBlocking {
@@ -557,20 +366,6 @@ class SearchRunStateTest {
         assertEquals(6, frequentReads)
         assertEquals(6u, state.value.frequentFilters.single().count)
         assertEquals(null, state.value.filterError)
-    }
-
-    @Test fun generationsForPreviewAndFullSearchAreIndependent() {
-        val preview = RequestGeneration()
-        val search = RequestGeneration()
-        val firstPreview = preview.value
-        val firstSearch = search.value
-        preview.invalidate()
-        assertFalse(preview.isCurrent(firstPreview))
-        assertTrue(preview.isCurrent(preview.value))
-        assertTrue(search.isCurrent(firstSearch))
-        search.invalidate()
-        assertFalse(search.isCurrent(firstSearch))
-        assertTrue(search.isCurrent(search.value))
     }
 
 }
