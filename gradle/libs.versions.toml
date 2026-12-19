@@ -15,6 +15,8 @@ coil = "3.6.3"
 libmpv = "1.0.0"
 kermit = "2.2.0"
 maplibre = "13.5.4"
+robolectric = "4.19-beta-1"
+roborazzi = "1.82.0"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -40,7 +42,10 @@ kermit = { module = "co.touchlab:kermit", version.ref = "kermit" }
 maplibre-sdk = { module = "org.maplibre.gl:android-sdk", version.ref = "maplibre" }
 junit = { module = "junit:junit", version.ref = "junit" }
 json-jvm = { module = "org.json:json", version.ref = "jsonJvm" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+roborazzi-compose = { module = "io.github.takahirom.roborazzi:roborazzi-compose", version.ref = "roborazzi" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+roborazzi = { id = "io.github.takahirom.roborazzi", version.ref = "roborazzi" }

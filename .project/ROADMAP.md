@@ -14,6 +14,12 @@ REF — App-Überarbeitung gemäß [PLAN.md](PLAN.md). L01 bleibt unabhängig vo
 
 libmpv/FFmpeg-AAR-Lizenz, enthaltene Bibliotheken und ABIs, Corresponding Source und Weiterverteilungspflichten einschließlich bereits öffentlich verfügbarer Debug-Artefakte klären ([NOTICE](../NOTICE)). Keine Lizenzfreigabe oder Behauptung eines Rechtsverstoßes allein aus der Wrapper-Lizenz. Vor weiterer öffentlicher Distribution klären, unabhängig vom lokalen Projektabschluss.
 
+### E01 — Emulator-Smoke-Test `AppShellDeviceTest.largeTypeKeepsHeaderAndFourEqualHeightTargets` rot
+
+**Status:** READY.
+
+Im nächtlichen Job `Emulator smoke` (x86_64, API 36, KVM) schlägt die Assertion `Focused = 'true'` fehl; die anderen drei Tests der Klasse sind grün. Lauf mit dem Fehlschlag: [Run 50523409975](https://github.com/Justify87/ladies-explorer-android/actions/runs/50523409975). Ursache klären: echter Fokusfehler im Header bei großer Schrift oder Testannahme auf dem Emulator. Der Test bleibt im Smoke-Job; nicht abschwächen oder überspringen.
+
 ## Pflege
 
 | Status | Bedeutung |

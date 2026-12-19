@@ -6,8 +6,15 @@ on:
     # Pushes do not rerun PR checks: development iterates narrowly per dispatch,
     # PR runs happen when the PR is ready for review.
     types: [opened, reopened, ready_for_review]
+  # Nightly emulator smoke test only; the schedule never runs the PR jobs.
+  schedule:
+    - cron: '23 3 * * *'
   workflow_dispatch:
     inputs:
+      emulator_smoke:
+        description: 'Also run the emulator smoke job (KVM, slow)'
+        type: boolean
+        default: false
       scope:
         description: 'Jobs to run: all, core (Core and contracts) or android (Android integration)'
         type: choice
@@ -37,7 +44,7 @@ concurrency:
 jobs:
   scope:
     name: CI scope
-    if: ${{ github.event_name != 'pull_request' || (toJSON(github.event.pull_request.draft) == 'false' && github.event.action != 'converted_to_draft') }}
+    if: ${{ github.event_name != 'schedule' && (github.event_name != 'pull_request' || (toJSON(github.event.pull_request.draft) == 'false' && github.event.action != 'converted_to_draft')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -259,7 +266,7 @@ jobs:
           fi
           set -o pipefail
           log="$RUNNER_TEMP/android-gradle-build.log"
-          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest "${tests[@]}" :app:lintDebug -Pladies.abis=arm64-v8a -Pladies.nativeCache=true --stacktrace --continue --profile --console=plain "${args[@]}" | tee "$log"
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest "${tests[@]}" :app:lintDebug -Pladies.abis=arm64-v8a -Pladies.nativeCache=true -Proborazzi.test.record=true --stacktrace --continue --profile --console=plain "${args[@]}" | tee "$log"
           if grep -Fxq '> Task :app:cargoBuildDebug' "$log" &&
              grep -Fxq '> Task :app:uniffiBindgenDebug' "$log" &&
              ! grep -Fq 'CI02: native task output cache disabled' "$log"; then
@@ -336,6 +343,87 @@ jobs:
             app/build/reports/tests/testDebugUnitTest/
             app/build/test-results/testDebugUnitTest/
             app/build/reports/lint-results-debug.*
+            app/build/outputs/roborazzi/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Nightly and manual smoke: one instrumented test on an x86_64 emulator with KVM.
+  # Not a PR gate; slow (~10–15 min), so it runs only on schedule or dispatch with emulator_smoke.
+  emulator:
+    name: Emulator smoke
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.emulator_smoke) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Rust 1.99 with Android x86_64 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.99.0"
+          targets: x86_64-linux-android
+
+      - name: Install emulator Android SDK and NDK
+        run: |
+          platform="$ANDROID_HOME/platforms/android-37.0"
+          ndk="$ANDROID_HOME/ndk/29.0.14206865"
+          if [ ! -s "$platform/android.jar" ] || [ ! -s "$ndk/source.properties" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "ndk;29.0.14206865"
+          fi
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -w /dev/kvm
+
+      - name: Install cargo-ndk
+        run: |
+          bash tools/install-cargo-ndk.sh
+          test "$(cargo ndk --version)" = 'cargo-ndk 4.1.2'
+
+      - name: Build x86_64 APK and instrumentation APK
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -Pladies.abis=x86_64 --console=plain --stacktrace
+
+      - name: Restore emulator image cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-api36-google-apis-x86_64-v1
+
+      - name: Run smoke test on emulator and capture screenshot
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          cores: 4
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: ./gradlew :app:connectedDebugAndroidTest -Pladies.abis=x86_64 -Pandroid.testInstrumentationRunnerArguments.class=de.justify87.ladiesexplorer.ui.AppShellDeviceTest --console=plain; status=$?; mkdir -p app/build/emulator && adb exec-out screencap -p > app/build/emulator/smoke.png; exit $status
+
+      - name: Upload emulator smoke report and screenshot
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: emulator-smoke
+          path: |
+            app/build/emulator/smoke.png
+            app/build/reports/androidTests/connected/
           if-no-files-found: ignore
           retention-days: 7
 
@@ -344,7 +432,7 @@ jobs:
     # Keep manual APK consumers stable; only a PR check can satisfy the PR rule.
     name: ${{ github.event_name == 'pull_request' && 'PR build' || 'build' }}
     needs: [scope, core, android]
-    if: ${{ always() }}
+    if: ${{ always() && github.event_name != 'schedule' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

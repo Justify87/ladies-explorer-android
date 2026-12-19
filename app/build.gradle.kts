@@ -5,6 +5,7 @@ import org.gradle.process.ExecOperations
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.roborazzi)
 }
 
 // Adapted from Artefact's cargo-ndk and UniFFI variant build integration.
@@ -228,6 +229,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
+    testOptions { unitTests.isIncludeAndroidResources = true }
 }
 
 androidComponents {
@@ -277,6 +279,11 @@ dependencies {
     testImplementation(libs.junit)
     // Android SDK JSON methods are stubs in local JVM tests; use a real parser on the test classpath only.
     testImplementation(libs.json.jvm)
+    // Screenshot tests run on the JVM with Robolectric; no emulator is needed for PR runs.
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi.compose)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.test.runner)
