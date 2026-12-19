@@ -178,7 +178,7 @@ class ProfileProjectionTest {
         }
         commitProfilePreference(4L, 1L, Preference.LIKE, Preference.NONE, write, deck::visit, fromSwipe = true)
         assertNull(deck.last)
-        assertEquals(listOf(1L), deck.queue(state.cards, active = true).map { it.personId })
+        assertEquals(listOf(1L), deck.queue(state.cards, DiscoveryVisibility.ALL).map { it.personId })
         commitProfilePreference(4L, 1L, Preference.LIKE, Preference.DISLIKE, write, deck::visit, fromSwipe = false)
         assertNull(deck.last)
         try {
@@ -189,7 +189,7 @@ class ProfileProjectionTest {
         assertNull(deck.last)
         commitProfilePreference(4L, 1L, Preference.LIKE, Preference.DISLIKE, write, deck::visit, fromSwipe = true)
         assertEquals(SwipeStep(4L, 1L, Preference.LIKE, Preference.DISLIKE), deck.last)
-        assertTrue(deck.queue(state.cards, active = true).isEmpty())
+        assertTrue(deck.queue(state.cards, DiscoveryVisibility.ALL).isEmpty())
         assertEquals(listOf(Preference.NONE, Preference.DISLIKE, Preference.DISLIKE), writes)
     }
 
@@ -217,7 +217,7 @@ class ProfileProjectionTest {
         assertNull(deck.last)
         // Read-only recovery uses the native state and the unchanged traversal owner.
         val projected = state.cards.map { it.copy(preference = native) }
-        assertEquals(projected, deck.queue(projected, active = false))
+        assertEquals(projected, deck.queue(projected, DiscoveryVisibility.UNRATED))
         assertEquals(1, writes)
     }
 

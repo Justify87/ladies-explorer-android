@@ -2,7 +2,6 @@ package de.justify87.ladiesexplorer.ui
 
 import de.justify87.ladiesexplorer.core.DiscoveryCard
 import de.justify87.ladiesexplorer.core.LocalVisibility
-import de.justify87.ladiesexplorer.core.GlobalResultVisibility
 import de.justify87.ladiesexplorer.core.SearchResponse
 import de.justify87.ladiesexplorer.core.SearchRequest
 import de.justify87.ladiesexplorer.core.SourceFilterCatalog
@@ -57,10 +56,10 @@ sealed interface ProfileMatchContext {
 }
 
 internal fun executedProfileMatchContext(
-    response: SearchResponse?, ownerId: Long?, global: GlobalResultVisibility = GlobalResultVisibility(),
+    response: SearchResponse?, ownerId: Long?,
 ): ProfileMatchContext? =
     if (response == null || ownerId == null) null
-    else ProfileMatchContext.Run(response.searchRunId, ownerId, global.effective(response.local))
+    else ProfileMatchContext.Run(response.searchRunId, ownerId, response.local)
 
 internal fun profileMatchContextForOwner(context: ProfileMatchContext?, ownerId: Long?): ProfileMatchContext? =
     if (ownerId == null) null else when (context) {
@@ -77,8 +76,6 @@ internal fun ProfileMatchContext?.encode(): String = when (this) {
         put("local", JSONObject().apply {
             put("video_only", local.videoOnly)
             put("photos_only", local.photosOnly)
-            put("hide_likes", local.hideLikes)
-            put("hide_dislikes", local.hideDislikes)
             put("image_mode", local.imageMode)
         })
     }.toString()
@@ -91,8 +88,7 @@ internal fun ProfileMatchContext?.encode(): String = when (this) {
 }
 
 internal fun defaultLocalVisibility() = LocalVisibility(
-    videoOnly = false, photosOnly = false, hideDislikes = true,
-    hideLikes = false, imageMode = "ALL",
+    videoOnly = false, photosOnly = false, imageMode = "ALL",
 )
 
 enum class AvailabilityMode(val label: String, val value: String?) {

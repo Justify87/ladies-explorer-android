@@ -28,7 +28,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import de.justify87.ladiesexplorer.core.CaptureMode
-import de.justify87.ladiesexplorer.core.GlobalResultVisibility
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -369,7 +368,8 @@ fun LadiesApp(
                                 onReset = discoverVm::resetSwipe,
                                 onUndo = discoverVm::undoSwipe,
                                 onSwipeRestoreConsumed = discoverVm::consumeSwipePresentation,
-                                onReplayLikes = discoverVm::setReplayLikes,
+                                visibilityEnabled = !home.loading && discoveryIdle(discovery, search),
+                                onVisibility = discoverVm::setDiscoveryVisibility,
                                 onSkip = discoverVm::skipCard,
                                 onChoose = profileVm::chooseSwipePreference,
                                 onSwipeVisibility = discoverVm.controller::setSwipeVisible,
@@ -397,11 +397,18 @@ fun LadiesApp(
                                         }
                                     },
                                     chrome = {
-                                        DiscoverModeSwitcher(DiscoverMode.Grid, { mode ->
-                                            profileTouchGate.invalidate()
-                                            discoverVm.setProfileActionSurface(ProfileActionSurface.NONE)
-                                            route = route.select(mode)
-                                        }, Modifier)
+                                        DiscoveryHeaderControls(
+                                            visibility = discovery.visibility,
+                                            visibilityEnabled = !home.loading && discoveryIdle(discovery, search),
+                                            onVisibility = discoverVm::setDiscoveryVisibility,
+                                            mode = DiscoverMode.Grid,
+                                            onMode = { mode ->
+                                                profileTouchGate.invalidate()
+                                                discoverVm.setProfileActionSurface(ProfileActionSurface.NONE)
+                                                route = route.select(mode)
+                                            },
+                                            modifier = Modifier,
+                                        )
                                     },
                                     onCancelSearch = searchVm::cancelActiveSearch,
                                     modifier = Modifier.weight(1f),
@@ -426,6 +433,9 @@ fun LadiesApp(
                                         discoverVm.setProfileActionSurface(ProfileActionSurface.NONE)
                                         route = route.select(mode)
                                     },
+                                    visibility = discovery.visibility,
+                                    visibilityEnabled = !home.loading && discoveryIdle(discovery, search),
+                                    onVisibility = discoverVm::setDiscoveryVisibility,
                                     profileEnabled = !discovery.busy && !discovery.loading && !search.loading && !search.actionBusy,
                                     modifier = Modifier.weight(1f),
                                 )
@@ -492,22 +502,16 @@ fun LadiesApp(
                                     if (pane == SettingsPane.Diagnostics) homeRepository.refresh()
                                 }
                             },
-                            globalVisibility = discovery.globalVisibility,
-                            visibilityEnabled = !home.loading && discoveryIdle(discovery, search),
-                            onGlobalVisibility = discoverVm::setSettingsGlobalVisibility,
-                            state=home,
-                            replayLikes = discovery.replayLikes,
-                            replayEnabled = !home.loading && discoveryIdle(discovery, search),
-                            onReplayLikes = discoverVm::setSettingsReplayLikes,
-                            onRefresh=homeRepository::refresh,
-                            onSaveDiagnostics=onSaveDiagnostics,
-                            onShareDiagnostics=onShareDiagnostics,
-                            onDebugLogging=homeRepository::setDebugLoggingEnabled,
-                            onCaptureMode=homeRepository::setHttpCaptureMode,
-                            onClearHar=homeRepository::clearHttpCapture,
-                            onSaveHar=onSaveHar,
-                            onShareHar=onShareHar,
-                            modifier=modifier,
+                            state = home,
+                            onRefresh = homeRepository::refresh,
+                            onSaveDiagnostics = onSaveDiagnostics,
+                            onShareDiagnostics = onShareDiagnostics,
+                            onDebugLogging = homeRepository::setDebugLoggingEnabled,
+                            onCaptureMode = homeRepository::setHttpCaptureMode,
+                            onClearHar = homeRepository::clearHttpCapture,
+                            onSaveHar = onSaveHar,
+                            onShareHar = onShareHar,
+                            modifier = modifier,
                         )
                     }
                 }
@@ -520,13 +524,7 @@ fun LadiesApp(
 internal fun SettingsScreen(
     pane: SettingsPane,
     onOpenPane: (SettingsPane) -> Unit,
-    globalVisibility: GlobalResultVisibility,
-    visibilityEnabled: Boolean,
-    onGlobalVisibility: (GlobalResultVisibility) -> Unit,
     state: HomeUiState,
-    replayLikes: Boolean,
-    replayEnabled: Boolean,
-    onReplayLikes: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     onSaveDiagnostics: () -> Unit,
     onShareDiagnostics: () -> Unit,
@@ -544,26 +542,16 @@ internal fun SettingsScreen(
     ) {
         when (pane) {
             SettingsPane.Main -> {
-                for (destination in listOf(SettingsPane.Search, SettingsPane.Discovery, SettingsPane.Diagnostics)) {
+                for (destination in listOf(SettingsPane.Diagnostics)) {
                     OutlinedButton(
                         onClick = { onOpenPane(destination) },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) { Text(destination.title) }
                 }
             }
-            SettingsPane.Search -> ScreenGroup("Ergebnissichtbarkeit") {
-                SettingsToggle("Likes ausblenden", "In allen Entdecken-Ansichten", globalVisibility.hideLikes, visibilityEnabled) {
-                    onGlobalVisibility(globalVisibility.copy(hideLikes = it))
-                }
-                SettingsToggle("Dislikes ausblenden", "In allen Entdecken-Ansichten", globalVisibility.hideDislikes, visibilityEnabled) {
-                    onGlobalVisibility(globalVisibility.copy(hideDislikes = it))
-                }
-                Text("Wirkt zusätzlich zu den Filtern der ausgeführten Suche. Gespeicherte Personen und Suchdefinitionen bleiben unverändert.",
+            SettingsPane.Search, SettingsPane.Discovery -> {
+                Text("Die Sichtbarkeit wird direkt im Entdecken-Kopf gesteuert.",
                     style = MaterialTheme.typography.bodySmall)
-            }
-            SettingsPane.Discovery -> ScreenGroup("Swipe") {
-                SettingsToggle("Likes erneut zeigen", "Bereits gelikte Profile im Swipe-Deck, sofern nicht ausgeblendet",
-                    replayLikes, replayEnabled, onReplayLikes)
             }
             SettingsPane.Diagnostics -> {
                 ScreenGroup("Lokale Datenbasis") {
@@ -630,23 +618,5 @@ internal fun SettingsScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SettingsToggle(
-    title: String,
-    description: String,
-    checked: Boolean,
-    enabled: Boolean,
-    onChange: (Boolean) -> Unit,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title)
-            Text(description, style = MaterialTheme.typography.bodySmall)
-        }
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled,
-            modifier = Modifier.semantics { contentDescription = title })
     }
 }

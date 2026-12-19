@@ -1,5 +1,6 @@
 package de.justify87.ladiesexplorer.ui
 
+import de.justify87.ladiesexplorer.core.DiscoveryVisibility
 import de.justify87.ladiesexplorer.core.Preference
 import org.junit.Assert.*
 import org.junit.Test
@@ -24,21 +25,20 @@ class SwipeDeckStateTest {
         val rows = listOf(card(4, 1), card(5, 1), card(2, preference = Preference.LIKE),
             card(6, preference = Preference.FAVORITE), card(3, preference = Preference.DISLIKE))
         val session = SwipeSession()
-        assertEquals(listOf(4L, 2L, 6L, 3L), session.queue(rows, true).map { it.listingId })
-        session.replayLikes = false
-        assertEquals(listOf(4L, 3L), session.queue(rows, true).map { it.listingId })
-        assertEquals(listOf(4L), session.queue(rows, false).map { it.listingId })
+        assertEquals(listOf(4L), session.queue(rows, DiscoveryVisibility.UNRATED).map { it.listingId })
+        assertEquals(listOf(2L, 6L), session.queue(rows, DiscoveryVisibility.LIKED_OR_FAVORITE).map { it.listingId })
+        assertEquals(listOf(4L, 2L, 6L), session.queue(rows, DiscoveryVisibility.ALL).map { it.listingId })
     }
 
-    @Test fun decisionsAdvanceEvenIfLikesAreReplayedAndUndoRestoresExactListing() {
+    @Test fun decisionsAdvanceAcrossAllVisibleModesAndUndoRestoresExactListing() {
         val session = SwipeSession()
         val first = SwipeStep(4, 1, Preference.DISLIKE, Preference.LIKE)
         session.visit(first)
         val rows = listOf(card(2), card(4, 1, Preference.LIKE), card(5, 1))
-        assertEquals(listOf(2L), session.queue(rows, true).map { it.listingId })
+        assertEquals(listOf(2L), session.queue(rows, DiscoveryVisibility.ALL).map { it.listingId })
         assertEquals(Preference.DISLIKE, session.last?.before)
         session.undo(first)
-        assertEquals(listOf(4L, 2L), session.queue(rows, true).map { it.listingId })
+        assertEquals(listOf(4L, 2L), session.queue(rows, DiscoveryVisibility.ALL).map { it.listingId })
         assertNull(session.last)
     }
 
@@ -46,12 +46,12 @@ class SwipeDeckStateTest {
         val session = SwipeSession()
         session.skip(4, 1)
         val rows = listOf(card(4, 1), card(2, preference = Preference.LIKE))
-        assertEquals(listOf(2L), session.queue(rows, true).map { it.listingId })
+        assertEquals(listOf(2L), session.queue(rows, DiscoveryVisibility.ALL).map { it.listingId })
         assertNull(session.last?.before)
         assertNull(session.last?.after)
         assertEquals(Preference.NONE, rows.first().preference)
         session.reset()
-        assertEquals(listOf(4L, 2L), session.queue(rows, true).map { it.listingId })
+        assertEquals(listOf(4L, 2L), session.queue(rows, DiscoveryVisibility.ALL).map { it.listingId })
         assertEquals(Preference.LIKE, rows.last().preference)
         assertNull(session.last)
     }
@@ -61,12 +61,12 @@ class SwipeDeckStateTest {
         val pos = SwipePresentation(4, 1, 11, "{}", "IMAGE:fixture", "hero", 8, emptyList())
         session.skip(4, 1, presentation = pos)
         val rows = listOf(card(5, 2), card(4, 1))
-        assertEquals(listOf(5L), session.queue(rows, true).map { it.listingId })
+        assertEquals(listOf(5L), session.queue(rows, DiscoveryVisibility.ALL).map { it.listingId })
         val step = requireNotNull(session.last)
         assertNull(step.before)
         assertNull(step.after)
         session.undo(step)
-        assertEquals(listOf(4L, 5L), session.queue(rows, true).map { it.listingId })
+        assertEquals(listOf(4L, 5L), session.queue(rows, DiscoveryVisibility.ALL).map { it.listingId })
         assertEquals(pos, session.restoredPresentation(card(4, 1)))
         assertNull(session.last)
     }
@@ -76,11 +76,11 @@ class SwipeDeckStateTest {
         val step = SwipeStep(4, 1, Preference.LIKE, Preference.FAVORITE)
         session.visit(step)
         val rows = listOf(card(5, 2), card(4, 1, Preference.FAVORITE))
-        assertEquals(listOf(5L), session.queue(rows, true).map { it.listingId })
+        assertEquals(listOf(5L), session.queue(rows, DiscoveryVisibility.ALL).map { it.listingId })
         assertEquals(Preference.LIKE, session.last?.before)
         assertEquals(Preference.FAVORITE, session.last?.after)
         session.undo(step)
-        assertEquals(listOf(4L, 5L), session.queue(rows, true).map { it.listingId })
+        assertEquals(listOf(4L, 5L), session.queue(rows, DiscoveryVisibility.ALL).map { it.listingId })
         assertNull(session.last)
     }
 
@@ -90,29 +90,30 @@ class SwipeDeckStateTest {
         session.visit(SwipeStep(1, 1))
         assertFalse(session.focus(rows, 3, 9))
         assertTrue(session.focus(rows, 3, 8))
-        assertEquals(listOf(3L, 4L), session.queue(rows, true).map { it.listingId })
+        assertEquals(listOf(3L, 4L), session.queue(rows, DiscoveryVisibility.ALL).map { it.listingId })
         session.visit(SwipeStep(3, 8, Preference.NONE, Preference.LIKE))
-        assertEquals(listOf(4L), session.queue(rows, true).map { it.listingId })
+        assertEquals(listOf(4L), session.queue(rows, DiscoveryVisibility.ALL).map { it.listingId })
         session.undo(requireNotNull(session.last))
-        assertEquals(listOf(3L, 4L), session.queue(rows, true).map { it.listingId })
+        assertEquals(listOf(3L, 4L), session.queue(rows, DiscoveryVisibility.ALL).map { it.listingId })
         assertEquals(1L, session.last?.listingId)
     }
 
     @Test fun explicitEntryCanRevisitButCannotFollowAnUnconfirmedOwnerChange() {
         val session = SwipeSession()
         val rows = listOf(card(1), card(2, preference = Preference.LIKE), card(3))
-        session.replayLikes = false
         session.visit(SwipeStep(1, 1))
         assertTrue(session.focus(rows, 1, 1))
-        assertEquals(1L, session.queue(rows, true).first().listingId)
+        assertEquals(1L, session.queue(rows, DiscoveryVisibility.UNRATED).first().listingId)
         session.visit(SwipeStep(1, 1))
         session.undo(requireNotNull(session.last))
-        assertEquals(1L, session.queue(rows, true).first().listingId)
-        assertEquals(listOf(3L), session.queue(listOf(card(1, 99), card(3)), true).map { it.listingId })
+        assertEquals(1L, session.queue(rows, DiscoveryVisibility.UNRATED).first().listingId)
+        assertEquals(listOf(3L), session.queue(listOf(card(1, 99), card(3)), DiscoveryVisibility.UNRATED).map { it.listingId })
         assertTrue(session.focus(rows, 2, 2))
-        assertEquals(2L, session.queue(rows, true).first().listingId)
+        assertEquals(2L, session.queue(rows, DiscoveryVisibility.LIKED_OR_FAVORITE).first().listingId)
+        assertEquals(listOf(1L, 3L), session.queue(rows, DiscoveryVisibility.UNRATED).map { it.listingId })
         session.reset()
-        assertEquals(listOf(1L, 3L), session.queue(rows, true).map { it.listingId })
+        assertEquals(listOf(1L, 3L), session.queue(rows, DiscoveryVisibility.UNRATED).map { it.listingId })
+        assertEquals(listOf(1L, 2L, 3L), session.queue(rows, DiscoveryVisibility.ALL).map { it.listingId })
     }
 
     @Test fun prefetchNeverExceedsFiveFollowingCards() {
@@ -126,14 +127,14 @@ class SwipeDeckStateTest {
         val cleared = SwipeStep(4, 1, Preference.LIKE, Preference.NONE)
         val rows = listOf(card(4, 1), card(5, 2))
         session.visit(cleared)
-        assertEquals(listOf(4L, 5L), session.queue(rows, true).map { it.listingId })
+        assertEquals(listOf(4L, 5L), session.queue(rows, DiscoveryVisibility.ALL).map { it.listingId })
         assertNull(session.last)
         val skipped = SwipeStep(4, 1)
         session.visit(skipped)
         assertNull(session.last?.before)
         assertNull(session.last?.after)
         session.undo(skipped)
-        assertEquals(listOf(4L, 5L), session.queue(rows, true).map { it.listingId })
+        assertEquals(listOf(4L, 5L), session.queue(rows, DiscoveryVisibility.ALL).map { it.listingId })
     }
 
     @Test fun staleUndoCannotRemoveNewerStepAndPrefetchRemainsBoundedForLargeDeck() {
@@ -145,10 +146,10 @@ class SwipeDeckStateTest {
         session.undo(first)
         assertEquals(second, session.last)
         val rows = (1L..250L).map { card(it) }
-        assertEquals(listOf(4L, 5L, 6L, 7L, 8L), swipeReadWindow(session.queue(rows, true)).drop(1).map { it.listingId })
+        assertEquals(listOf(4L, 5L, 6L, 7L, 8L), swipeReadWindow(session.queue(rows, DiscoveryVisibility.ALL)).drop(1).map { it.listingId })
         session.undo(second)
         assertEquals(first, session.last)
-        assertEquals(2L, session.queue(rows, true).first().listingId)
+        assertEquals(2L, session.queue(rows, DiscoveryVisibility.ALL).first().listingId)
     }
 
     @Test fun renderedProfileAdmissionRejectsChangedOwnerPreferenceAndBusyState() {
@@ -184,10 +185,10 @@ class SwipeDeckStateTest {
         session.reconcileMerge(1, 2, 4)
         assertNull(session.last)
         assertEquals(listOf(2L), session.excludedPeople)
-        assertEquals(listOf(4L, 3L), session.queue(listOf(card(3), card(2), card(4)), true).map { it.listingId })
+        assertEquals(listOf(4L, 3L), session.queue(listOf(card(3), card(2), card(4)), DiscoveryVisibility.ALL).map { it.listingId })
         session.reconcileMerge(2, 3, null)
         assertEquals(listOf(3L), session.excludedPeople)
-        assertEquals(listOf(4L), session.queue(listOf(card(3), card(4)), true).map { it.listingId })
+        assertEquals(listOf(4L), session.queue(listOf(card(3), card(4)), DiscoveryVisibility.ALL).map { it.listingId })
         session.reset()
         assertTrue(session.excludedPeople.isEmpty())
     }
@@ -216,7 +217,7 @@ class SwipeDeckStateTest {
         assertEquals(position, session.restoredPresentation(card(4, 1)))
         session.consumePresentation(position)
         assertNull(session.restoredPresentation(card(4, 1)))
-        assertEquals(4L, session.queue(listOf(card(5), card(4, 1)), true).first().listingId)
+        assertEquals(4L, session.queue(listOf(card(5), card(4, 1)), DiscoveryVisibility.ALL).first().listingId)
         session.visit(SwipeStep(4, 1, presentation = position))
         session.undo(requireNotNull(session.last))
         assertNull(session.restoredPresentation(null)) // successful empty result, no eligible profile

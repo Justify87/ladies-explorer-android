@@ -683,23 +683,13 @@ fn persist_results_with_control(
 pub struct LocalVisibility {
     pub video_only: bool,
     pub photos_only: bool,
-    pub hide_dislikes: bool,
-    pub hide_likes: bool,
     pub image_mode: String,
 }
 
 impl LocalVisibility {
-    pub(crate) fn allows(
-        &self,
-        has_video: bool,
-        has_photo: bool,
-        has_ai: bool,
-        preference: &str,
-    ) -> bool {
+    pub(crate) fn allows(&self, has_video: bool, has_photo: bool, has_ai: bool) -> bool {
         (!self.video_only || has_video)
             && (!self.photos_only || has_photo)
-            && (!self.hide_dislikes || preference != "DISLIKE")
-            && (!self.hide_likes || preference != "LIKE")
             && match self.image_mode.as_str() {
                 "AI" => has_ai,
                 // NATURAL is the persisted name for absence of a source marker.
@@ -715,12 +705,6 @@ impl LocalVisibility {
         }
         if self.photos_only {
             active.push("Nur Fotos");
-        }
-        if self.hide_dislikes {
-            active.push("Ohne Dislikes");
-        }
-        if self.hide_likes {
-            active.push("Ohne Likes");
         }
         match self.image_mode.as_str() {
             "AI" => active.push("KI-markiert"),
@@ -767,8 +751,6 @@ fn local_visibility(definition: &str) -> Result<LocalVisibility, CoreError> {
     let rules = LocalVisibility {
         video_only: flag("videoOnly") == Some(true),
         photos_only: flag("photosOnly") == Some(true),
-        hide_dislikes: flag("hideDislikes") != Some(false),
-        hide_likes: flag("hideLikes") == Some(true),
         image_mode: local
             .get("imageMode")
             .and_then(|v| v.as_str())
@@ -786,20 +768,18 @@ pub(crate) fn apply_local_visibility(
 ) -> Result<(), CoreError> {
     let db = core.connection()?;
     let mut person_query = db.prepare(
-        "SELECT l.person_id,u.preference FROM listings l
+        "SELECT l.person_id FROM listings l
          JOIN person_user_state u ON u.person_id=l.person_id WHERE l.listing_id=?1",
     )?;
     let mut visible = Vec::new();
     validate_local(&rules)?;
     for mut card in response.profiles.drain(..) {
-        let (person_id, preference): (i64, String) =
-            person_query.query_row([card.listing_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let person_id: i64 = person_query.query_row([card.listing_id], |r| r.get(0))?;
         card.person_id = person_id;
         if rules.allows(
             card.has_video,
             card.thumbnail_url.is_some(),
             card.has_ai_content,
-            &preference,
         ) {
             visible.push(card);
         }
@@ -891,7 +871,7 @@ mod tests {
         query.radius_km = 70;
         query.filters_json = r#"{"figur":["schlank"]}"#.into();
         let local = LocalVisibility {
-            hide_likes: true,
+            video_only: true,
             ..LocalVisibility::default()
         };
         let expected = save_default(&core, query.clone(), local.clone()).unwrap();
@@ -1134,7 +1114,7 @@ mod tests {
         let core = LadiesCore::new(":memory:".into()).unwrap();
         let query = SearchRequest::for_test();
         let rules = LocalVisibility {
-            hide_dislikes: true,
+            video_only: true,
             ..LocalVisibility::default()
         };
         let id = save_with_local(&core, "Test".into(), query.clone(), rules.clone()).unwrap();
@@ -1151,7 +1131,7 @@ mod tests {
         let (_, renamed) = definition(&core, &id).unwrap();
         assert_eq!(initial, renamed);
         let changed = LocalVisibility {
-            hide_likes: true,
+            photos_only: true,
             ..rules
         };
         update_with_local(&core, id.clone(), "Renamed".into(), query, changed.clone()).unwrap();
@@ -1174,7 +1154,6 @@ mod tests {
         assert_eq!(definition(&core, "legacy").unwrap(), before);
         let renamed = core.load_search_definition("legacy".into()).unwrap();
         assert!(renamed.local.video_only);
-        assert!(renamed.local.hide_dislikes);
         assert_eq!(renamed.local.image_mode, "AI");
         assert!(
             list(&core).unwrap()[0]
@@ -1187,6 +1166,14 @@ mod tests {
         let stored = core.load_search_definition("legacy".into()).unwrap();
         assert_eq!(stored.query.radius_km, 30);
         assert_eq!(stored.local, renamed.local);
+
+        let raw_with_obsolete = encode_definition(&stored).unwrap();
+        let mut with_obsolete: serde_json::Value =
+            serde_json::from_str(&raw_with_obsolete).unwrap();
+        with_obsolete["local"]["hide_likes"] = json!(true);
+        with_obsolete["local"]["hide_dislikes"] = json!(true);
+        let decoded_obsolete = decode_definition(&with_obsolete.to_string()).unwrap();
+        assert_eq!(decoded_obsolete, stored);
     }
 
     #[test]
@@ -1233,8 +1220,8 @@ mod tests {
             (&ai, true, false),
             (&all, true, true),
         ] {
-            assert_eq!(rules.allows(false, true, true, "NONE"), marked);
-            assert_eq!(rules.allows(false, true, false, "NONE"), unmarked);
+            assert_eq!(rules.allows(false, true, true), marked);
+            assert_eq!(rules.allows(false, true, false), unmarked);
         }
         let id = save_with_local(
             &core,

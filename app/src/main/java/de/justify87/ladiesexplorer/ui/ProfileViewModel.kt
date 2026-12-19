@@ -244,7 +244,7 @@ class ProfileViewModel(private val c: DiscoveryController) : ViewModel() {
     internal fun openSearchResultProfile(card: DiscoveryCard) {
         if (savedSearch.state.value.pane != SearchPane.Filters) return
         loadProfile(card.listingId, card.personId,
-            executedProfileMatchContext(_searchUiState.value.response, card.personId, _discoverState.value.globalVisibility))
+            executedProfileMatchContext(_searchUiState.value.response, card.personId))
     }
 
     internal fun openSavedSearchProfile(card: SavedSearchCard) {

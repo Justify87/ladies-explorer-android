@@ -17,6 +17,6 @@ class DiscoveryRepository(private val core: CoreStore) {
     }
 
     private fun initialDiscover() = DiscoverUiState(
-        replayLikes = core.replayLikes(), globalVisibility = core.globalResultVisibility(),
+        visibility = core.discoveryVisibility(),
     )
 }

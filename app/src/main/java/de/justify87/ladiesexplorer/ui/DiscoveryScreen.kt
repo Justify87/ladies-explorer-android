@@ -59,7 +59,8 @@ internal fun DiscoverScreen(
     onReset: () -> Unit,
     onUndo: () -> Unit,
     onSwipeRestoreConsumed: (SwipePresentation) -> Unit,
-    onReplayLikes: (Boolean) -> Unit,
+    visibilityEnabled: Boolean,
+    onVisibility: (DiscoveryVisibility) -> Unit,
     onSkip: (Long, Long, SwipePresentation?) -> Unit,
     onChoose: (ProfileReadModel, Preference, SwipePresentation?) -> Unit,
     onSwipeVisibility: (Boolean) -> Unit,
@@ -77,7 +78,7 @@ internal fun DiscoverScreen(
     val active = search.response?.takeIf { it.searchRunId == state.activeRunId }
     val visibleCards = state.cards.takeUnless { search.activeProjectionPending }.orEmpty()
     val card = visibleCards.firstOrNull()
-    val executedFiltersJson = executedProfileMatchContext(active, card?.personId, state.globalVisibility).encode()
+    val executedFiltersJson = executedProfileMatchContext(active, card?.personId).encode()
     val context = LocalContext.current
     val contentInset = shellContentInset()
     val core = (context.applicationContext as LadiesApplication).coreStore
@@ -163,7 +164,7 @@ internal fun DiscoverScreen(
     val latestReadVisible by rememberUpdatedState(visible)
     val latestSearch by rememberUpdatedState(active)
     fun filtersFor(target: DiscoveryCard): String =
-        executedProfileMatchContext(latestSearch, target.personId, latestReadState.globalVisibility).encode()
+        executedProfileMatchContext(latestSearch, target.personId).encode()
 
     // Choose again after every profile read, panel read or medium; no speculative mutex queue.
     LaunchedEffect(decks) {
@@ -313,7 +314,7 @@ internal fun DiscoverScreen(
         }
         val availability = search.headerAvailability()
         val controls = SwipeControlsContext(state.activeRunId, card, renderedProfile.takeIf { !transitioning }, enabled && !transitioning,
-            availabilityEnabled && matchingRun && started, availability, state.replayLikes, state.canUndoSwipe)
+            availabilityEnabled && matchingRun && started, availability, state.canUndoSwipe)
         val sourceContext = if (!matchingRun) "Suchwechsel" else if (active == null) "Lokaler Bestand" else "Aktive Suche"
         val notices = buildList {
             if (search.loading) add(ProfileNotice("Suche läuft", if (search.searchCancelling) "Suche wird beendet …" else "Suche läuft …",
@@ -380,7 +381,7 @@ internal fun DiscoverScreen(
             rootNavigation = rootNavigation,
             heroLeadingMeasure = {
                 Box(Modifier.fillMaxWidth().padding(start = contentInset, end = contentInset, bottom = ShellMetrics.inset)) {
-                    DiscoverModeSwitcher(DiscoverMode.Swipe, {}, Modifier)
+                    DiscoveryHeaderControls(state.visibility, visibilityEnabled, {}, DiscoverMode.Swipe, {}, Modifier)
                 }
             },
             header = { presentation, compactNotice, onNotice ->
@@ -425,7 +426,7 @@ internal fun DiscoverScreen(
                 androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = contentInset, vertical = ShellMetrics.small),
                     verticalArrangement = Arrangement.spacedBy(ShellMetrics.small)) {
                     item(key = "discover-context") {
-                        DiscoverModeSwitcher(DiscoverMode.Swipe, onSelectMode, Modifier)
+                        DiscoveryHeaderControls(state.visibility, visibilityEnabled, onVisibility, DiscoverMode.Swipe, onSelectMode, Modifier)
                     }
                     if (presentation.budget.railInContent) item {
                         SwipeDecisionControls(controls, identity?.title, undo, skip, choose,
@@ -441,7 +442,7 @@ internal fun DiscoverScreen(
                                 Text("Deck beendet", style = MaterialTheme.typography.titleLarge)
                                 Text("Keine weiteren passenden Profile. Reset beginnt die Warteschlange erneut, ohne Entscheidungen zu löschen.")
                             }
-                            SwipeDeckActions(controls, onRefresh, onReset) { onReplayLikes(!state.replayLikes) }
+                            SwipeDeckActions(controls, onRefresh, onReset)
                         }
                     }
                 }
@@ -462,12 +463,12 @@ internal fun DiscoverScreen(
                         item(key = "deck-actions") {
                             Column {
                                 Text("Deck verwalten", style = MaterialTheme.typography.titleMedium)
-                                SwipeDeckActions(controls, onRefresh, onReset) { onReplayLikes(!state.replayLikes) }
+                                SwipeDeckActions(controls, onRefresh, onReset)
                             }
                         }
                     }) {
                     item(key = "discover-context") {
-                        DiscoverModeSwitcher(DiscoverMode.Swipe, onSelectMode, Modifier)
+                        DiscoveryHeaderControls(state.visibility, visibilityEnabled, onVisibility, DiscoverMode.Swipe, onSelectMode, Modifier)
                     }
                     if (presentation.budget.railInContent) item(key = "compact-decisions") {
                         SwipeDecisionControls(controls, identity?.title, undo, skip, choose,
@@ -553,13 +554,10 @@ private fun SwipeShellHeader(
 }
 
 @Composable
-private fun SwipeDeckActions(context: SwipeControlsContext, onRefresh: () -> Unit, onReset: () -> Unit, onReplay: () -> Unit) {
+private fun SwipeDeckActions(context: SwipeControlsContext, onRefresh: () -> Unit, onReset: () -> Unit) {
     FlowRow {
         TextButton(onClick = onRefresh, enabled = context.deckEnabled) { Text("Deck aktualisieren") }
         TextButton(onClick = onReset, enabled = context.deckEnabled) { Text("Deck neu beginnen") }
-        if (context.runId != null) TextButton(onClick = onReplay, enabled = context.deckEnabled) {
-            Text(if (context.replay) "Likes nicht erneut zeigen" else "Likes erneut zeigen")
-        }
     }
 }
 

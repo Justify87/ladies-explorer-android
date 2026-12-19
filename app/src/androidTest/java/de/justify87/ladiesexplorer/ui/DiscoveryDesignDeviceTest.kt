@@ -62,7 +62,7 @@ class DiscoveryDesignDeviceTest {
                     val card = DiscoveryCard(4, 1, "Fixture", "Ort", null, null, null, Preference.NONE,
                         false, false, false, null)
                     val controls = SwipeControlsContext(null, card, model,
-                        true, true, AvailabilityMode.All, false, true)
+                        true, true, AvailabilityMode.All, true)
                     Column(Modifier.fillMaxSize()) {
                         ProfileShell(Modifier.weight(1f), list, "hero",
                             hasRail = true, notices = emptyList(), noticeOwner = controls,
@@ -291,6 +291,44 @@ class DiscoveryDesignDeviceTest {
         rule.runOnIdle { assertEquals(listOf(AvailabilityMode.Today, AvailabilityMode.Now), choices) }
     }
 
+    @Test fun discoveryVisibilitySwitchSelectsAllThreeModesWithAccessibleTargets() {
+        var active by mutableStateOf(DiscoveryVisibility.UNRATED)
+        val selected = mutableListOf<DiscoveryVisibility>()
+        rule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                LadiesTheme {
+                    Column(Modifier.width(320.dp)) {
+                        DiscoveryVisibilitySwitch(active, enabled = true, onSelect = {
+                            selected.add(it)
+                            active = it
+                        })
+                    }
+                }
+            }
+        }
+        val minimum = with(rule.density) { ShellMetrics.touch.toPx() } - 1f
+        val labels = listOf("Unbewertete", "Gefällt/Favorit", "Alle")
+        val nodes = labels.map { rule.onNodeWithText(it) }
+        val bounds = nodes.map { it.fetchSemanticsNode().boundsInRoot }
+        bounds.forEach {
+            assertTrue(it.width >= minimum && it.height >= minimum)
+            assertEquals(bounds.first().top, it.top, 1f)
+            assertEquals(bounds.first().bottom, it.bottom, 1f)
+        }
+        bounds.zipWithNext().forEach { (left, right) -> assertTrue(left.right <= right.left + 1f) }
+        rule.onNodeWithText("Unbewertete").assertIsSelected()
+        rule.onNodeWithText("Gefällt/Favorit").performClick().assertIsSelected()
+        rule.onNodeWithText("Alle").performClick().assertIsSelected()
+        rule.onNodeWithText("Unbewertete").performClick().assertIsSelected()
+        rule.runOnIdle {
+            assertEquals(
+                listOf(DiscoveryVisibility.LIKED_OR_FAVORITE, DiscoveryVisibility.ALL, DiscoveryVisibility.UNRATED),
+                selected,
+            )
+        }
+    }
+
     @Test fun narrowInlineRailWrapsWithoutLosingActions() {
         val actions = mutableListOf<String>()
         rule.setContent {
@@ -303,7 +341,7 @@ class DiscoveryDesignDeviceTest {
                     PersonSummary(1, Preference.NONE, 1u), emptyList(), emptyList(), emptyList(),
                 ), true)
                 val context = SwipeControlsContext(null, card, profile,
-                    true, true, AvailabilityMode.All, false, true)
+                    true, true, AvailabilityMode.All, true)
                 LazyColumn(Modifier.width(168.dp).height(200.dp)) {
                     item {
                         SwipeDecisionControls(context, "Fixture", { actions.add("undo") },

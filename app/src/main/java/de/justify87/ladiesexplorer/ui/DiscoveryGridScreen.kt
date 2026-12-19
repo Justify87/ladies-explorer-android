@@ -82,7 +82,7 @@ internal fun DiscoveryGridScreen(
             cards.forEach { add(gridAnchorKey(it.listingId)) }
             if (showPage) add("more")
         }
-        val presentationContext = Triple(search.response?.searchRunId, discovery.globalVisibility, search.activeProjectionPending)
+        val presentationContext = Triple(search.response?.searchRunId, discovery.visibility, search.activeProjectionPending)
         val membershipUnknown = search.activeProjectionError != null || (discovery.error != null && cards.isEmpty())
         val listState = remember(presentationContext, membershipUnknown) {
             val (index, offset) = gridRestorePosition(keys, anchorKey, anchorIndex, anchorOffset)

@@ -12,14 +12,6 @@ import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 
-/** Global result policy is independent of stored search definitions and replay. */
-data class GlobalResultVisibility(val hideLikes: Boolean = false, val hideDislikes: Boolean = false) {
-    fun effective(local: LocalVisibility): LocalVisibility = local.copy(
-        hideLikes = local.hideLikes || hideLikes,
-        hideDislikes = local.hideDislikes || hideDislikes,
-    )
-}
-
 /** Session correlation without exporting the source URL or local path. */
 internal fun mediaDiagnosticKey(value: String): String =
     MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
@@ -62,19 +54,13 @@ class CoreStore(context: Context) {
     private val preferences = context.getSharedPreferences("diagnostics", Context.MODE_PRIVATE)
     private val explorerPreferences = context.getSharedPreferences("explorer", Context.MODE_PRIVATE)
 
-    fun replayLikes(): Boolean = explorerPreferences.getBoolean("replay_likes", true)
-    fun setReplayLikes(value: Boolean) { explorerPreferences.edit().putBoolean("replay_likes", value).apply() }
+    fun discoveryVisibility(): DiscoveryVisibility =
+        explorerPreferences.getString("discovery_visibility", null)
+            ?.let { raw -> DiscoveryVisibility.entries.firstOrNull { it.name == raw } }
+            ?: DiscoveryVisibility.UNRATED
 
-    fun globalResultVisibility() = GlobalResultVisibility(
-        hideLikes = explorerPreferences.getBoolean("hide_search_likes", false),
-        hideDislikes = explorerPreferences.getBoolean("hide_search_dislikes", false),
-    )
-
-    fun setGlobalResultVisibility(value: GlobalResultVisibility) {
-        explorerPreferences.edit()
-            .putBoolean("hide_search_likes", value.hideLikes)
-            .putBoolean("hide_search_dislikes", value.hideDislikes)
-            .apply()
+    fun setDiscoveryVisibility(value: DiscoveryVisibility) {
+        explorerPreferences.edit().putString("discovery_visibility", value.name).apply()
     }
     private val logger = Logger.withTag("LadiesExplorer")
     private val logBridge = DiagnosticEventQueue()
@@ -272,9 +258,13 @@ class CoreStore(context: Context) {
         }
     }
 
-    suspend fun activeSearchCards(runId: Long, local: LocalVisibility): List<DiscoveryCard> =
+    suspend fun activeSearchCards(
+        runId: Long,
+        local: LocalVisibility,
+        visibility: DiscoveryVisibility,
+    ): List<DiscoveryCard> =
         withContext(Dispatchers.IO) {
-            engine.activeSearchCards(runId, local)
+            engine.activeSearchCards(runId, local, visibility)
         }
 
     suspend fun archiveProfileMedia(snapshotId: Long, control: RequestControl): MediaArchiveReport =
@@ -307,8 +297,11 @@ class CoreStore(context: Context) {
         engine.sourceFilterCatalog()
     }
 
-    suspend fun discoveryCards(cursor: DiscoveryCursor? = null): DiscoveryPage = withContext(Dispatchers.IO) {
-        engine.discoveryCards(50u, cursor)
+    suspend fun discoveryCards(
+        cursor: DiscoveryCursor? = null,
+        visibility: DiscoveryVisibility = DiscoveryVisibility.UNRATED,
+    ): DiscoveryPage = withContext(Dispatchers.IO) {
+        engine.discoveryCards(50u, cursor, visibility)
     }
 
     suspend fun savedStatusTargets(): List<Long> = withContext(Dispatchers.IO) {

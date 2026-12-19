@@ -310,7 +310,7 @@ class ProfileShellDeviceTest {
                             emptyList(), emptyList(), emptyList(),
                         ), true).takeIf { !empty }
                         val context = SwipeControlsContext(null, card, profile,
-                            true, true, AvailabilityMode.All, true, true)
+                            true, true, AvailabilityMode.All, true)
                         ProfileShell(Modifier.size(360.dp, 600.dp), list, "hero", hasRail = true,
                             notices = emptyList(), noticeOwner = context,
                             header = { presentation, _, _ -> Text(if (presentation.identityInHeader) "B" else "A") },

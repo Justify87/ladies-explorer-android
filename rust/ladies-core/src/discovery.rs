@@ -1,6 +1,6 @@
 use rusqlite::{OptionalExtension, named_params, params};
 
-use crate::{CoreError, LadiesCore, Preference, source::known_age};
+use crate::{CoreError, DiscoveryVisibility, LadiesCore, Preference, source::known_age};
 
 // Use the same Unicode name collation for ordering, ties and cursors.
 fn saved_name_key(name: &str) -> String {
@@ -223,6 +223,7 @@ pub(crate) fn page(
     core: &LadiesCore,
     limit: u32,
     cursor: Option<DiscoveryCursor>,
+    visibility: DiscoveryVisibility,
 ) -> Result<DiscoveryPage, CoreError> {
     if !(1..=100).contains(&limit) {
         return Err(CoreError::InvalidInput(
@@ -230,10 +231,11 @@ pub(crate) fn page(
         ));
     }
     let db = core.connection()?;
+    let predicate = visibility.sql_predicate();
     let mut query = db.prepare(&format!(
         "{PERSON_CARDS}
          SELECT * FROM projected
-         WHERE listing_id IS NOT NULL AND preference='NONE'
+         WHERE listing_id IS NOT NULL AND {predicate}
            AND (?1 IS NULL OR last_seen_at < ?1
                 OR (last_seen_at=?1 AND listing_id < ?2))
          ORDER BY last_seen_at DESC,listing_id DESC LIMIT ?3"
@@ -511,6 +513,7 @@ pub(crate) fn active_search_cards(
     core: &LadiesCore,
     run_id: i64,
     local: &crate::saved_search::LocalVisibility,
+    visibility: DiscoveryVisibility,
 ) -> Result<Vec<DiscoveryCard>, CoreError> {
     crate::saved_search::validate_local(local)?;
     let db = core.connection()?;
@@ -561,12 +564,9 @@ pub(crate) fn active_search_cards(
             is_premium,
             traits_json,
         ) = row?;
-        if !local.allows(
-            has_video,
-            thumbnail_url.is_some(),
-            has_ai_content,
-            &preference,
-        ) {
+        if !local.allows(has_video, thumbnail_url.is_some(), has_ai_content)
+            || !visibility.allows_preference(&preference)
+        {
             continue;
         }
         let local_path = relative.and_then(|relative| {
@@ -641,7 +641,7 @@ mod tests {
             .unwrap();
         }
         let all = crate::saved_search::LocalVisibility::default();
-        let rows = active_search_cards(&core, 1, &all).unwrap();
+        let rows = active_search_cards(&core, 1, &all, DiscoveryVisibility::All).unwrap();
         assert_eq!(
             rows.iter().map(|c| c.listing_id).collect::<Vec<_>>(),
             vec![lb, la]
@@ -662,54 +662,58 @@ mod tests {
             )
             .unwrap();
         }
-        let updated = active_search_cards(&core, 1, &all).unwrap();
+        let updated = active_search_cards(&core, 1, &all, DiscoveryVisibility::All).unwrap();
         assert_eq!(updated[0].age.as_deref(), Some("32"));
         assert_eq!(core.profile_identity(lb).unwrap().age, updated[0].age);
         core.set_swipe_preference(la, Preference::Like).unwrap();
-        let liked = active_search_cards(&core, 1, &all).unwrap();
+        let liked = active_search_cards(&core, 1, &all, DiscoveryVisibility::All).unwrap();
         assert_eq!(liked[1].listing_id, la);
         assert_eq!(liked[1].preference, Preference::Like);
-        let hide_likes = crate::saved_search::LocalVisibility {
-            hide_likes: true,
-            ..all.clone()
-        };
-        let visible = active_search_cards(&core, 1, &hide_likes).unwrap();
-        assert_eq!(visible.len(), 1);
-        assert_eq!(visible[0].listing_id, lb);
+        let unrated = active_search_cards(&core, 1, &all, DiscoveryVisibility::Unrated).unwrap();
+        assert_eq!(unrated.len(), 1);
+        assert_eq!(unrated[0].listing_id, lb);
         core.undo_swipe_preference(la, Preference::Like, Preference::None)
             .unwrap();
         core.set_preference(b, Preference::Favorite).unwrap();
-        let rows = active_search_cards(&core, 1, &all).unwrap();
+        let rows = active_search_cards(&core, 1, &all, DiscoveryVisibility::All).unwrap();
         assert_eq!(rows[0].preference, Preference::Favorite);
+        let favs =
+            active_search_cards(&core, 1, &all, DiscoveryVisibility::LikedOrFavorite).unwrap();
+        assert_eq!(favs.len(), 1);
+        assert_eq!(favs[0].listing_id, lb);
         core.set_preference(b, Preference::Dislike).unwrap();
-        let hidden = crate::saved_search::LocalVisibility {
-            hide_dislikes: true,
-            ..all.clone()
-        };
-        let rows = active_search_cards(&core, 1, &hidden).unwrap();
+        for mode in [
+            DiscoveryVisibility::Unrated,
+            DiscoveryVisibility::LikedOrFavorite,
+            DiscoveryVisibility::All,
+        ] {
+            let cards = active_search_cards(&core, 1, &all, mode).unwrap();
+            assert!(cards.iter().all(|c| c.listing_id != lb));
+        }
+        let rows = active_search_cards(&core, 1, &all, DiscoveryVisibility::All).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].listing_id, la);
+        core.set_preference(b, Preference::None).unwrap();
         let media = crate::saved_search::LocalVisibility {
             video_only: true,
             photos_only: true,
             image_mode: "AI".into(),
-            ..all.clone()
         };
-        let rows = active_search_cards(&core, 1, &media).unwrap();
+        let rows = active_search_cards(&core, 1, &media, DiscoveryVisibility::All).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].listing_id, lb);
         let unmarked = crate::saved_search::LocalVisibility {
             image_mode: "NATURAL".into(),
             ..all.clone()
         };
-        let rows = active_search_cards(&core, 1, &unmarked).unwrap();
+        let rows = active_search_cards(&core, 1, &unmarked, DiscoveryVisibility::All).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].listing_id, la);
         let unsupported = crate::saved_search::LocalVisibility {
             image_mode: "STUDIO".into(),
             ..all
         };
-        assert!(active_search_cards(&core, 1, &unsupported).is_err());
+        assert!(active_search_cards(&core, 1, &unsupported, DiscoveryVisibility::All).is_err());
     }
 
     #[test]
@@ -717,7 +721,7 @@ mod tests {
         let core = LadiesCore::new(":memory:".into()).unwrap();
         let mut owners = Vec::new();
         let mut listings = Vec::new();
-        for index in 1..=3 {
+        for index in 1..=4 {
             let owner = core
                 .create_person(Some(format!("Fixture {index}")))
                 .unwrap();
@@ -742,41 +746,47 @@ mod tests {
             }
         }
         core.set_preference(owners[1], Preference::Like).unwrap();
-        core.set_preference(owners[2], Preference::Dislike).unwrap();
-        for hide_likes in [false, true] {
-            for hide_dislikes in [false, true] {
-                let rules = crate::saved_search::LocalVisibility {
-                    hide_likes,
-                    hide_dislikes,
-                    ..Default::default()
-                };
-                let mut expected = vec![listings[0]];
-                if !hide_likes {
-                    expected.push(listings[1]);
-                }
-                if !hide_dislikes {
-                    expected.push(listings[2]);
-                }
-                let cards = active_search_cards(&core, 1, &rules).unwrap();
-                assert_eq!(
-                    cards.iter().map(|card| card.listing_id).collect::<Vec<_>>(),
-                    expected
-                );
-            }
+        core.set_preference(owners[2], Preference::Favorite)
+            .unwrap();
+        core.set_preference(owners[3], Preference::Dislike).unwrap();
+        let rules = crate::saved_search::LocalVisibility::default();
+        for (visibility, expected) in [
+            (DiscoveryVisibility::Unrated, vec![listings[0]]),
+            (
+                DiscoveryVisibility::LikedOrFavorite,
+                vec![listings[1], listings[2]],
+            ),
+            (
+                DiscoveryVisibility::All,
+                vec![listings[0], listings[1], listings[2]],
+            ),
+        ] {
+            let cards = active_search_cards(&core, 1, &rules, visibility).unwrap();
+            assert_eq!(
+                cards.iter().map(|card| card.listing_id).collect::<Vec<_>>(),
+                expected
+            );
         }
-        let rules = crate::saved_search::LocalVisibility {
-            hide_likes: true,
-            hide_dislikes: true,
-            ..Default::default()
-        };
         core.undo_swipe_preference(listings[1], Preference::Like, Preference::None)
             .unwrap();
-        let cards = active_search_cards(&core, 1, &rules).unwrap();
-        assert_eq!(cards.len(), 2);
-        assert_eq!(cards[1].listing_id, listings[1]);
-        assert_eq!(cards[1].preference, Preference::None);
         assert_eq!(
-            active_search_cards(&core, 1, &Default::default())
+            active_search_cards(&core, 1, &rules, DiscoveryVisibility::Unrated)
+                .unwrap()
+                .iter()
+                .map(|c| c.listing_id)
+                .collect::<Vec<_>>(),
+            vec![listings[0], listings[1]]
+        );
+        assert_eq!(
+            active_search_cards(&core, 1, &rules, DiscoveryVisibility::LikedOrFavorite)
+                .unwrap()
+                .iter()
+                .map(|c| c.listing_id)
+                .collect::<Vec<_>>(),
+            vec![listings[2]]
+        );
+        assert_eq!(
+            active_search_cards(&core, 1, &rules, DiscoveryVisibility::All)
                 .unwrap()
                 .len(),
             3
@@ -788,19 +798,50 @@ mod tests {
         let core = LadiesCore::new(":memory:".into()).unwrap();
         let first = core.create_person(Some("Anna".into())).unwrap();
         let second = core.create_person(Some("Eva".into())).unwrap();
+        let third = core.create_person(Some("Mia".into())).unwrap();
         core.add_listing(first, None, "LADIES".into(), "1".into(), None)
             .unwrap();
         core.add_listing(first, None, "LADIES".into(), "2".into(), None)
             .unwrap();
         core.add_listing(second, None, "LADIES".into(), "3".into(), None)
             .unwrap();
-        assert_eq!(page(&core, 100, None).map(|p| p.cards).unwrap().len(), 2);
+        core.add_listing(third, None, "LADIES".into(), "4".into(), None)
+            .unwrap();
+        assert_eq!(
+            page(&core, 100, None, DiscoveryVisibility::Unrated)
+                .unwrap()
+                .cards
+                .len(),
+            3
+        );
         core.set_preference(first, Preference::Dislike).unwrap();
-        assert_eq!(page(&core, 100, None).map(|p| p.cards).unwrap().len(), 1);
+        for mode in [
+            DiscoveryVisibility::Unrated,
+            DiscoveryVisibility::LikedOrFavorite,
+            DiscoveryVisibility::All,
+        ] {
+            let cards = page(&core, 100, None, mode).unwrap().cards;
+            assert!(cards.iter().all(|c| c.person_id != first));
+        }
         core.set_preference(second, Preference::Like).unwrap();
-        assert!(page(&core, 100, None).map(|p| p.cards).unwrap().is_empty());
         core.set_preference(first, Preference::Favorite).unwrap();
-        assert!(page(&core, 100, None).unwrap().cards.is_empty());
+        let unrated = page(&core, 100, None, DiscoveryVisibility::Unrated)
+            .unwrap()
+            .cards;
+        assert_eq!(
+            unrated.iter().map(|c| c.person_id).collect::<Vec<_>>(),
+            vec![third]
+        );
+        let liked_or_fav = page(&core, 100, None, DiscoveryVisibility::LikedOrFavorite)
+            .unwrap()
+            .cards;
+        assert_eq!(liked_or_fav.len(), 2);
+        assert!(liked_or_fav.iter().any(|c| c.person_id == first));
+        assert!(liked_or_fav.iter().any(|c| c.person_id == second));
+        let all = page(&core, 100, None, DiscoveryVisibility::All)
+            .unwrap()
+            .cards;
+        assert_eq!(all.len(), 3);
         let saved = core
             .saved_people_window(SavedPersonKind::Favorite, SavedPersonSort::Name, 100, 100)
             .unwrap();
@@ -809,10 +850,18 @@ mod tests {
         assert_eq!(favorites[0].person_id, first);
         assert_eq!(favorites[0].preference, Preference::Favorite);
         core.set_preference(first, Preference::None).unwrap();
-        let neutral = page(&core, 100, None).unwrap().cards;
+        core.set_preference(third, Preference::Dislike).unwrap();
+        let neutral = page(&core, 100, None, DiscoveryVisibility::Unrated)
+            .unwrap()
+            .cards;
         assert_eq!(neutral.len(), 1);
         assert_eq!(neutral[0].person_id, first);
         assert_eq!(neutral[0].preference, Preference::None);
+        let all_without_dislike = page(&core, 100, None, DiscoveryVisibility::All)
+            .unwrap()
+            .cards;
+        assert_eq!(all_without_dislike.len(), 2);
+        assert!(all_without_dislike.iter().all(|c| c.person_id != third));
     }
 
     #[test]
@@ -928,7 +977,7 @@ mod tests {
         loop {
             page_count += 1;
             assert!(page_count <= 7, "pagination did not terminate");
-            let current = page(&core, 35, cursor).unwrap();
+            let current = page(&core, 35, cursor, DiscoveryVisibility::Unrated).unwrap();
             assert!(!current.cards.is_empty());
             for card in current.cards {
                 assert!(ids.insert(card.person_id));
@@ -1190,12 +1239,22 @@ mod tests {
         let core = LadiesCore::new(":memory:".into()).unwrap();
         for limit in [0, 101] {
             assert!(matches!(
-                page(&core, limit, None),
+                page(&core, limit, None, DiscoveryVisibility::Unrated),
                 Err(CoreError::InvalidInput(reason))
                     if reason == "Discovery page size must be between 1 and 100"
             ));
         }
-        assert!(page(&core, 1, None).unwrap().cards.is_empty());
-        assert!(page(&core, 100, None).unwrap().cards.is_empty());
+        assert!(
+            page(&core, 1, None, DiscoveryVisibility::Unrated)
+                .unwrap()
+                .cards
+                .is_empty()
+        );
+        assert!(
+            page(&core, 100, None, DiscoveryVisibility::Unrated)
+                .unwrap()
+                .cards
+                .is_empty()
+        );
     }
 }

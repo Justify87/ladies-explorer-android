@@ -456,7 +456,7 @@ class ProfileRestoreDeviceTest {
                         }
                         Box(Modifier.fillMaxWidth().height(48.dp)) {
                             val context = SwipeControlsContext(3, card, action, true, true,
-                                AvailabilityMode.All, true, session.last != null)
+                                AvailabilityMode.All, session.last != null)
                             SwipeDecisionControls(context, if (cardVisible) "Fixture" else null,
                                 onUndo = {
                                     scope.launch {

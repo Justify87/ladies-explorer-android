@@ -1,7 +1,7 @@
 package de.justify87.ladiesexplorer.ui
 
 import de.justify87.ladiesexplorer.core.Preference
-import de.justify87.ladiesexplorer.core.GlobalResultVisibility
+import de.justify87.ladiesexplorer.core.DiscoveryVisibility
 import de.justify87.ladiesexplorer.core.SearchPreview
 import de.justify87.ladiesexplorer.core.SearchRequest
 import de.justify87.ladiesexplorer.core.SearchResponse
@@ -20,10 +20,12 @@ class SearchRunStateTest {
     @Test fun localFilterSearchFindsRenderedMarkerLabelsAndExistingAliases() {
         listOf("", "Ohne KI-Markierung", "ki-markiert", "Markierung",
             "Bilddarstellung und lokale Filter", "Nur mit Bildern", "Nur mit Video",
-            "Dislikes ausblenden", "Likes ausblenden", "Fotos", "Natürlich", "FaceApp").forEach {
+            "Fotos", "Natürlich", "FaceApp").forEach {
             assertTrue("Missing local filters for '$it'", matchesLocalFilterQuery(it))
         }
         assertFalse(matchesLocalFilterQuery("Haarfarbe"))
+        assertFalse(matchesLocalFilterQuery("Likes ausblenden"))
+        assertFalse(matchesLocalFilterQuery("Dislikes ausblenden"))
     }
 
     private fun response(id: Long, partial: Boolean = false) = SearchResponse(
@@ -60,44 +62,42 @@ class SearchRunStateTest {
         assertEquals(ProfileMatchContext.Saved("fixture", 8L), profileMatchContextForOwner(saved, 8L))
     }
 
-    @Test fun effectiveGlobalRulesAreUsedForMatchContextWithoutMutatingExecutedRun() {
-        val run = response(1).copy(local = defaultLocalVisibility().copy(hideDislikes = false))
-        val global = GlobalResultVisibility(hideLikes = true, hideDislikes = true)
-        val match = executedProfileMatchContext(run, 7L, global)
-        assertEquals(ProfileMatchContext.Run(1L, 7L, run.local.copy(hideLikes = true, hideDislikes = true)), match)
-        assertFalse(run.local.hideLikes)
-        assertFalse(run.local.hideDislikes)
+    @Test fun profileMatchContextEncodesWithoutObsoleteVisibilityFlags() {
+        val run = response(1).copy(local = defaultLocalVisibility().copy(videoOnly = true))
+        val encoded = executedProfileMatchContext(run, 7L).encode()
+        assertTrue(encoded.contains("\"video_only\":true"))
+        assertFalse(encoded.contains("hide_likes"))
+        assertFalse(encoded.contains("hide_dislikes"))
     }
 
-    @Test fun filteredMembershipFeedsGridMapAndSwipeWithoutReplayOrResetRestoringHiddenCards() {
+    @Test fun filteredMembershipFeedsGridMapAndSwipeAcrossAllThreeVisibilityModes() {
         val run = response(1)
         val neutral = card(1)
-        val liked = card(2).copy(preference = Preference.FAVORITE)
-        val disliked = card(3).copy(preference = Preference.DISLIKE)
+        val liked = card(2).copy(preference = Preference.LIKE)
+        val favorite = card(3).copy(preference = Preference.FAVORITE)
+        val disliked = card(4).copy(preference = Preference.DISLIKE)
+        val allCards = listOf(neutral, liked, favorite, disliked)
         val session = SwipeSession()
         val state = DiscoverUiState(activeRunId = 1L, loading = false)
-        // The native read has already applied the effective rules; all three modes use its result.
-        for (rows in listOf(listOf(neutral, liked, disliked), listOf(neutral, disliked),
-            listOf(neutral, liked), listOf(neutral))) {
-            val search = SearchUiState().acceptRun(run, rows)
-            assertEquals(rows, discoveryMembership(state, search))
-            assertEquals(rows, currentMapMembership(state, search)?.cards)
-            session.replayLikes = true
-            assertEquals(rows, session.queue(discoveryMembership(state, search), true))
-            session.replayLikes = false
-            assertEquals(rows.filter { it.preference != Preference.LIKE && it.preference != Preference.FAVORITE },
-                session.queue(rows, true))
+        for ((visibility, expectedIds) in listOf(
+            DiscoveryVisibility.UNRATED to listOf(1L),
+            DiscoveryVisibility.LIKED_OR_FAVORITE to listOf(2L, 3L),
+            DiscoveryVisibility.ALL to listOf(1L, 2L, 3L),
+        )) {
+            val expected = allCards.filter { it.listingId in expectedIds }
+            val search = SearchUiState().acceptRun(run, expected)
+            assertEquals(expected, discoveryMembership(state, search))
+            assertEquals(expected, currentMapMembership(state, search)?.cards)
+            assertEquals(expected, session.queue(allCards, visibility))
             session.reset()
-            session.replayLikes = true
-            assertEquals(rows, session.queue(rows, true))
         }
         // Undo from the authoritative preference write can restore a newly neutral row.
         session.visit(SwipeStep(2, 2, Preference.NONE, Preference.LIKE))
         val step = requireNotNull(session.last)
-        assertEquals(listOf(neutral), session.queue(listOf(neutral), true))
+        assertEquals(listOf(neutral), session.queue(listOf(neutral), DiscoveryVisibility.UNRATED))
         session.undo(step)
         val restored = liked.copy(preference = Preference.NONE)
-        assertEquals(listOf(restored, neutral), session.queue(listOf(neutral, restored), true))
+        assertEquals(listOf(restored, neutral), session.queue(listOf(neutral, restored), DiscoveryVisibility.UNRATED))
     }
 
     @Test fun visibilityReprojectionWithholdsStaleMembershipAndUnknownCountUntilConfirmed() {
@@ -160,7 +160,7 @@ class SearchRunStateTest {
         val normal = searchPreviewTarget(search, saved)!!
         assertEquals("Dresden", normal.draft.city)
         assertEquals(null, normal.editorSession)
-        assertEquals(normal, searchPreviewTarget(search.copy(local = search.local.copy(hideLikes = true)), saved))
+        assertEquals(normal, searchPreviewTarget(search.copy(local = search.local.copy(videoOnly = true)), saved))
         assertFalse(normal == searchPreviewTarget(search.copy(radiusKm = 50u), saved))
         assertEquals(null, searchPreviewTarget(search.beginRun(), saved))
         assertEquals(null, searchPreviewTarget(search.copy(profileOpen = true), saved))
@@ -203,7 +203,7 @@ class SearchRunStateTest {
         ))
         assertEquals("1 zuletzt lokal", searchCountLabel(state, draft, false))
         assertEquals("Quellzahl unbekannt", searchCountLabel(state, draft.toggle("haarfarbe", "Braun"), false))
-        assertEquals("Quellzahl unbekannt", searchCountLabel(state, draft.copy(local = draft.local.copy(hideLikes = true)), false))
+        assertEquals("Quellzahl unbekannt", searchCountLabel(state, draft.copy(local = draft.local.copy(videoOnly = true)), false))
     }
 
     @Test fun latePreviewReleaseCannotCancelReplacementWithIdenticalTarget() {
@@ -240,9 +240,8 @@ class SearchRunStateTest {
         val search = SearchUiState().acceptRun(response(1), rows)
         val swipe = SwipeSession().apply {
             visit(SwipeStep(1, 1))
-            replayLikes = false
         }
-        val discovery = DiscoverUiState(cards = swipe.queue(rows, true), activeRunId = 1)
+        val discovery = DiscoverUiState(cards = swipe.queue(rows, DiscoveryVisibility.UNRATED), activeRunId = 1)
         assertEquals(listOf(2L), discovery.cards.map { it.listingId })
         assertEquals(rows, discoveryMembership(discovery, search))
         // Neither a draft edit nor a cancelled replacement changes the grid's source.
@@ -273,10 +272,10 @@ class SearchRunStateTest {
         val swipe = SwipeSession().apply { visit(SwipeStep(1, 1)) }
         val step = swipe.last
         var search = SearchUiState().acceptRun(response(1), listOf(card(1), old))
-        var discovery = DiscoverUiState(cards = swipe.queue(search.activeCards, true), activeRunId = 1)
+        var discovery = DiscoverUiState(cards = swipe.queue(search.activeCards, DiscoveryVisibility.ALL), activeRunId = 1)
         val project: suspend () -> Unit = {
             search = search.copy(activeCards = listOf(card(1), stored))
-            discovery = discovery.copy(cards = swipe.queue(search.activeCards, true))
+            discovery = discovery.copy(cards = swipe.queue(search.activeCards, DiscoveryVisibility.ALL))
         }
         val write: suspend (Long, Preference?, Preference) -> Preference = { listing, expected, target ->
             check(listing == stored.listingId && expected == stored.preference)

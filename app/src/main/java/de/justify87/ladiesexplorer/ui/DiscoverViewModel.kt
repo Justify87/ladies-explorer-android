@@ -61,16 +61,17 @@ class DiscoverViewModel(app: Application) : AndroidViewModel(app) {
         if (state.activeRunId != null || search.response != null || state.nextCursor != cursor ||
             state.loadingMore || !discoveryIdle(state, search)) return
         val epoch = c.discoveryEpoch
+        val visibility = state.visibility
         _discoverState.update {
             it.copy(loadingMore = true, error = null)
         }
         viewModelScope.launch {
             try {
-                val page = core.discoveryCards(cursor = cursor)
+                val page = core.discoveryCards(cursor = cursor, visibility = visibility)
                 if (epoch == c.discoveryEpoch) {
                     _discoverState.update {
                         val membership = (it.localCards + page.cards).distinctBy { card -> card.personId }
-                        val cards = swipeSession.queue(membership, active = false)
+                        val cards = swipeSession.queue(membership, it.visibility)
                         c.localWindow = maxOf(c.localWindow, membership.size)
                         it.copy(cards = cards, localCards = membership, nextCursor = page.nextCursor, loadingMore = false)
                     }
@@ -108,37 +109,17 @@ class DiscoverViewModel(app: Application) : AndroidViewModel(app) {
         c.refreshDiscovery()
     }
 
-    internal fun setReplayLikes(replay: Boolean) {
-        if (!c.admittedDeck()) return
-        applyReplayLikes(replay)
-    }
-
-    internal fun setSettingsReplayLikes(replay: Boolean) {
-        if (hasProfileEditor || c.swipeVisible || home.state.value.loading ||
-            !discoveryIdle(_discoverState.value, _searchUiState.value)) return
-        applyReplayLikes(replay)
-    }
-
-    internal fun setSettingsGlobalVisibility(value: GlobalResultVisibility) {
-        if (hasProfileEditor || c.swipeVisible || home.state.value.loading ||
+    internal fun setDiscoveryVisibility(value: DiscoveryVisibility) {
+        if (hasProfileEditor || home.state.value.loading ||
             !discoveryIdle(_discoverState.value, _searchUiState.value) ||
-            _discoverState.value.globalVisibility == value) return
+            _discoverState.value.visibility == value) return
         c.invalidateSwipeActions(clearMergeNotice = false)
-        core.setGlobalResultVisibility(value)
-        // Old results must not become actionable under the newly confirmed policy.
+        core.setDiscoveryVisibility(value)
+        // Old results must not become actionable under the newly selected visibility.
         if (_searchUiState.value.response != null) {
             _searchUiState.update { it.copy(activeProjectionPending = true, activeProjectionError = null) }
         }
-        _discoverState.update { it.copy(globalVisibility = value) }
-        c.refreshDiscovery()
-    }
-
-    private fun applyReplayLikes(replay: Boolean) {
-        if (swipeSession.replayLikes == replay) return
-        c.invalidateSwipeActions()
-        swipeSession.replayLikes = replay
-        core.setReplayLikes(replay)
-        _discoverState.update { it.copy(replayLikes = replay) }
+        _discoverState.update { it.copy(visibility = value) }
         c.refreshDiscovery()
     }
 
@@ -149,7 +130,7 @@ class DiscoverViewModel(app: Application) : AndroidViewModel(app) {
         c.invalidateSwipeActions()
         swipeSession.skip(card.listingId, card.personId, position)
         _discoverState.update {
-            it.copy(cards = swipeSession.queue(discoveryMembership(it, _searchUiState.value), active = it.activeRunId != null),
+            it.copy(cards = swipeSession.queue(discoveryMembership(it, _searchUiState.value), it.visibility),
                 canUndoSwipe = true, swipeRestore = null)
         }
         val state = _discoverState.value
@@ -215,7 +196,7 @@ class DiscoverViewModel(app: Application) : AndroidViewModel(app) {
         setProfileActionSurface(ProfileActionSurface.NONE)
         c.invalidateSwipeActions()
         _discoverState.update {
-            val queue = swipeSession.queue(membership, active = state.activeRunId != null)
+            val queue = swipeSession.queue(membership, it.visibility)
             it.copy(cards = queue, swipeRestore = null,
                 swipePresentationRevision = it.swipePresentationRevision + 1,
                 localProfileReloadIds = it.localProfileReloadIds + swipeReadWindow(queue).map { card -> card.listingId })

@@ -17,6 +17,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import de.justify87.ladiesexplorer.core.DiscoveryVisibility
 
 @Composable
 internal fun AvailabilityQuickChoice(availability: AvailabilityMode, enabled: Boolean,
@@ -79,6 +80,62 @@ internal fun DiscoverModeSwitcher(active: DiscoverMode, onSelect: (DiscoverMode)
                 }
             }
         }
+    }
+}
+
+internal fun DiscoveryVisibility.label(): String = when (this) {
+    DiscoveryVisibility.UNRATED -> "Unbewertete"
+    DiscoveryVisibility.LIKED_OR_FAVORITE -> "Gefällt/Favorit"
+    DiscoveryVisibility.ALL -> "Alle"
+}
+
+@Composable
+internal fun DiscoveryVisibilitySwitch(
+    active: DiscoveryVisibility,
+    enabled: Boolean = true,
+    onSelect: (DiscoveryVisibility) -> Unit,
+    modifier: Modifier = Modifier.padding(horizontal = shellContentInset()),
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(modifier.fillMaxWidth(), color = scheme.surfaceContainer, shape = MaterialTheme.shapes.small) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup(),
+            verticalAlignment = Alignment.CenterVertically) {
+            DiscoveryVisibility.entries.forEach { visibility ->
+                val selected = visibility == active
+                Surface(Modifier.weight(1f).heightIn(min = ShellMetrics.touch).fillMaxHeight().shellFocus()
+                    .selectable(selected = selected, enabled = enabled, role = Role.Tab,
+                        onClick = { if (!selected) onSelect(visibility) }),
+                    color = Color.Transparent,
+                    shape = MaterialTheme.shapes.small) {
+                    Box(Modifier.fillMaxSize().padding(ShellMetrics.gap), contentAlignment = Alignment.Center) {
+                        Surface(Modifier.fillMaxSize(), color = if (selected) scheme.primaryContainer else Color.Transparent,
+                            shape = MaterialTheme.shapes.extraSmall) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(visibility.label(), Modifier.padding(ShellMetrics.gap),
+                                    textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) scheme.onPrimaryContainer
+                                    else if (enabled) scheme.onSurface else scheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DiscoveryHeaderControls(
+    visibility: DiscoveryVisibility,
+    visibilityEnabled: Boolean,
+    onVisibility: (DiscoveryVisibility) -> Unit,
+    mode: DiscoverMode,
+    onMode: (DiscoverMode) -> Unit,
+    modifier: Modifier = Modifier.padding(horizontal = shellContentInset()),
+) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ShellMetrics.gap)) {
+        DiscoveryVisibilitySwitch(visibility, visibilityEnabled, onVisibility, Modifier)
+        DiscoverModeSwitcher(mode, onMode, Modifier)
     }
 }
 

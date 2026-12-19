@@ -33,7 +33,7 @@ class DiscoveryController(
     internal var renderedSwipe: ProfileReadModel? = null
     internal var localWindow = 0
     internal val savedWindows = SavedWindowMemory()
-    internal val swipeSession = SwipeSession().apply { replayLikes = core.replayLikes() }
+    internal val swipeSession = SwipeSession()
 
     internal val map = MapController(core, discovery, scope) { refreshDiscovery() }
 
@@ -111,13 +111,14 @@ class DiscoveryController(
 
     internal suspend fun discoveryPage(): DiscoveryProjection {
         val active = _searchUiState.value.response
+        val visibility = _discoverState.value.visibility
         if (active == null) {
             return DiscoveryProjection(null, emptyList(), readDiscoveryWindow(localWindow) { cursor ->
-                core.discoveryCards(cursor = cursor)
-            })
+                core.discoveryCards(cursor = cursor, visibility = visibility)
+            }, visibility)
         }
-        val visible = core.activeSearchCards(active.searchRunId, _discoverState.value.globalVisibility.effective(active.local))
-        return DiscoveryProjection(active.searchRunId, visible, DiscoveryPage(visible, null))
+        val visible = core.activeSearchCards(active.searchRunId, active.local, visibility)
+        return DiscoveryProjection(active.searchRunId, visible, DiscoveryPage(visible, null), visibility)
     }
 
     internal suspend fun savedPage(): SavedPeopleWindow {

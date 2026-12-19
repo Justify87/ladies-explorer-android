@@ -123,7 +123,7 @@ class AppShellDeviceTest {
                                 PersonSummary(1, Preference.NONE, 1u), emptyList(), emptyList(), emptyList(),
                             ), true)
                             val context = SwipeControlsContext(null, card, profile,
-                                true, true, AvailabilityMode.All, false, true)
+                                true, true, AvailabilityMode.All, true)
                             SwipeDecisionControls(context, "Fixture", {}, {}, {},
                                 Modifier.fillMaxWidth().height(if (scale < 1.3f) ShellMetrics.decisionRail else ShellMetrics.touch))
                             RootNavigation(RootDestination.Discover, true, false, {})
@@ -195,7 +195,7 @@ class AppShellDeviceTest {
                                     PersonSummary(1, Preference.NONE, 1u), emptyList(), emptyList(), emptyList(),
                                 ), true)
                                 val context = SwipeControlsContext(null, card, profile,
-                                    true, true, AvailabilityMode.All, false, true)
+                                    true, true, AvailabilityMode.All, true)
                                 ProfileShell(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
                                     rememberLazyListState(), "hero", hasRail = true, notices = emptyList(),
                                     noticeOwner = context.runId, header = { _, _, _ -> Box(Modifier.fillMaxSize()) },

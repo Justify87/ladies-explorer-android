@@ -38,6 +38,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.google.gson.JsonObject
+import de.justify87.ladiesexplorer.core.DiscoveryVisibility
 import de.justify87.ladiesexplorer.core.MapProfile
 import de.justify87.ladiesexplorer.core.MapOverview
 import org.maplibre.android.MapLibre
@@ -102,6 +103,9 @@ internal fun MapScreen(
     membershipCurrent: Boolean,
     onProfile: (MapProfile) -> Unit,
     onMode: (DiscoverMode) -> Unit,
+    visibility: DiscoveryVisibility,
+    visibilityEnabled: Boolean,
+    onVisibility: (DiscoveryVisibility) -> Unit,
     profileEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -162,10 +166,17 @@ internal fun MapScreen(
         warning = warning,
         attributionInset = attributionInset,
         modeSwitcher = {
-            DiscoverModeSwitcher(DiscoverMode.Map, { mode ->
-                cameraReader?.invoke()?.let { camera = it }
-                onMode(mode)
-            }, Modifier)
+            DiscoveryHeaderControls(
+                visibility = visibility,
+                visibilityEnabled = visibilityEnabled,
+                onVisibility = onVisibility,
+                mode = DiscoverMode.Map,
+                onMode = { mode ->
+                    cameraReader?.invoke()?.let { camera = it }
+                    onMode(mode)
+                },
+                modifier = Modifier,
+            )
         },
         searchStatus = {
             if (hasDiscoverySearchStatus(search)) DiscoverySearchRunStatus(search, onCancelSearch)

@@ -993,7 +993,11 @@ mod tests {
         assert_eq!(projection.person.person_id, target);
         assert_eq!(projection.person.preference, crate::Preference::Favorite);
         let active = core
-            .active_search_cards(1, crate::LocalVisibility::default())
+            .active_search_cards(
+                1,
+                crate::LocalVisibility::default(),
+                crate::DiscoveryVisibility::All,
+            )
             .unwrap();
         assert_eq!(
             active

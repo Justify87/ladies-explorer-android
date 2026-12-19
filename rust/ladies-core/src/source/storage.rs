@@ -1516,6 +1516,7 @@ mod tests {
             .active_search_cards(
                 found.run.search_run_id,
                 crate::saved_search::LocalVisibility::default(),
+                crate::DiscoveryVisibility::All,
             )
             .unwrap();
         assert_eq!(

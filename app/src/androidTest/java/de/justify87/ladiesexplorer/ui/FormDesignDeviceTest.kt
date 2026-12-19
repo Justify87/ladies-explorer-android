@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import de.justify87.ladiesexplorer.core.CaptureMode
 import de.justify87.ladiesexplorer.core.CoreStore
-import de.justify87.ladiesexplorer.core.GlobalResultVisibility
+import de.justify87.ladiesexplorer.core.DiscoveryVisibility
 import androidx.test.platform.app.InstrumentationRegistry
 import android.content.Context
 import android.content.ContextWrapper
@@ -255,10 +255,8 @@ class FormDesignDeviceTest {
 
     @Test fun lightSettingsShowUnknownStatusAndDoNotExportOrCaptureImplicitly() {
         val capture = mutableListOf<CaptureMode>()
-        val replay = mutableListOf<Boolean>()
         var exports = 0
         var route by mutableStateOf(ShellRoute().select(RootDestination.Settings))
-        var visibility by mutableStateOf(GlobalResultVisibility())
         rule.setContent {
             MaterialTheme(colorScheme = ladiesLightColors) {
                 Column {
@@ -266,27 +264,20 @@ class FormDesignDeviceTest {
                         else ({ route = route.back() }))
                     androidx.compose.runtime.key(route.settingsPane) {
                         SettingsScreen(
-                    pane = route.settingsPane, onOpenPane = { route = route.openSettings(it) },
-                    globalVisibility = visibility, visibilityEnabled = true, onGlobalVisibility = { visibility = it },
-                    state = HomeUiState(loading = false),
-                    replayLikes = false, replayEnabled = true, onReplayLikes = { replay.add(it) },
-                    onRefresh = {}, onSaveDiagnostics = { exports++ }, onShareDiagnostics = { exports++ },
-                    onDebugLogging = {}, onCaptureMode = { capture.add(it) }, onClearHar = {},
-                    onSaveHar = { exports++ }, onShareHar = { exports++ },
-                    modifier = Modifier.width(320.dp).height(480.dp),
+                            pane = route.settingsPane, onOpenPane = { route = route.openSettings(it) },
+                            state = HomeUiState(loading = false),
+                            onRefresh = {}, onSaveDiagnostics = { exports++ }, onShareDiagnostics = { exports++ },
+                            onDebugLogging = {}, onCaptureMode = { capture.add(it) }, onClearHar = {},
+                            onSaveHar = { exports++ }, onShareHar = { exports++ },
+                            modifier = Modifier.width(320.dp).height(480.dp),
                         )
                     }
                 }
             }
         }
         rule.onNodeWithText("Datenbankstatus noch nicht bekannt.").assertDoesNotExist()
-        rule.onNodeWithText("Suche").performClick()
-        rule.onNodeWithContentDescription("Likes ausblenden").assertIsOff().performClick().assertIsOn()
-        rule.onNodeWithContentDescription("Dislikes ausblenden").assertIsOff().performClick().assertIsOn()
-        rule.onNodeWithContentDescription("Zurück").performClick()
-        rule.onNodeWithText("Entdecken").performClick()
-        rule.onNodeWithContentDescription("Likes erneut zeigen").performScrollTo().performClick()
-        rule.onNodeWithContentDescription("Zurück").performClick()
+        rule.onNodeWithText("Suche").assertDoesNotExist()
+        rule.onNodeWithText("Entdecken").assertDoesNotExist()
         rule.onNodeWithText("Diagnose und Fehlerbehebung").performClick()
         rule.onNodeWithText("Datenbankstatus noch nicht bekannt.").assertExists()
         rule.onNodeWithText("Debug-Log speichern").performScrollTo().assertIsNotEnabled()
@@ -295,13 +286,12 @@ class FormDesignDeviceTest {
         rule.runOnIdle {
             assertEquals(0, exports)
             assertTrue(capture.isEmpty())
-            assertEquals(listOf(true), replay)
-            assertEquals(GlobalResultVisibility(true, true), visibility)
         }
         rule.onNodeWithText("Metadaten").performScrollTo().performClick()
         rule.runOnIdle { assertEquals(listOf(CaptureMode.METADATA), capture) }
     }
-    @Test fun globalVisibilityRoundTripsAcrossStoreInstancesWithoutTouchingReplay() {
+
+    @Test fun discoveryVisibilityRoundTripsAcrossStoreInstances() {
         val context = InstrumentationRegistry.getInstrumentation().context
         val fixture = object : ContextWrapper(context) {
             override fun getSharedPreferences(name: String, mode: Int) =
@@ -311,14 +301,11 @@ class FormDesignDeviceTest {
         preferences.edit().clear().commit()
         try {
             val store = CoreStore(fixture)
-            assertEquals(GlobalResultVisibility(), store.globalResultVisibility())
-            store.setReplayLikes(false)
-            for (likes in listOf(false, true)) for (dislikes in listOf(false, true)) {
-                val expected = GlobalResultVisibility(likes, dislikes)
-                store.setGlobalResultVisibility(expected)
+            assertEquals(DiscoveryVisibility.UNRATED, store.discoveryVisibility())
+            for (expected in DiscoveryVisibility.entries) {
+                store.setDiscoveryVisibility(expected)
                 val recreated = CoreStore(fixture)
-                assertEquals(expected, recreated.globalResultVisibility())
-                assertTrue(!recreated.replayLikes())
+                assertEquals(expected, recreated.discoveryVisibility())
             }
         } finally {
             preferences.edit().clear().commit()

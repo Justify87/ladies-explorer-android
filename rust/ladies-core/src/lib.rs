@@ -92,6 +92,31 @@ impl Preference {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DiscoveryVisibility {
+    Unrated,
+    LikedOrFavorite,
+    All,
+}
+
+impl DiscoveryVisibility {
+    pub(crate) fn allows_preference(self, preference: &str) -> bool {
+        match self {
+            Self::Unrated => preference == "NONE",
+            Self::LikedOrFavorite => matches!(preference, "LIKE" | "FAVORITE"),
+            Self::All => matches!(preference, "NONE" | "LIKE" | "FAVORITE"),
+        }
+    }
+
+    pub(crate) fn sql_predicate(self) -> &'static str {
+        match self {
+            Self::Unrated => "preference='NONE'",
+            Self::LikedOrFavorite => "preference IN ('LIKE','FAVORITE')",
+            Self::All => "preference IN ('NONE','LIKE','FAVORITE')",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, uniffi::Enum)]
 pub enum DiagnosticLevel {
     Debug,
@@ -298,8 +323,9 @@ impl LadiesCore {
         &self,
         run_id: i64,
         local: LocalVisibility,
+        visibility: DiscoveryVisibility,
     ) -> Result<Vec<DiscoveryCard>, CoreError> {
-        discovery::active_search_cards(self, run_id, &local)
+        discovery::active_search_cards(self, run_id, &local, visibility)
     }
 
     pub fn load_swipe_profile(
@@ -474,8 +500,9 @@ impl LadiesCore {
         &self,
         limit: u32,
         cursor: Option<DiscoveryCursor>,
+        visibility: DiscoveryVisibility,
     ) -> Result<DiscoveryPage, CoreError> {
-        discovery::page(self, limit, cursor)
+        discovery::page(self, limit, cursor, visibility)
     }
 
     pub fn saved_status_targets(&self) -> Result<Vec<i64>, CoreError> {

@@ -145,7 +145,7 @@ internal fun gallerySideFraction(width: Float, reserveCenter: Boolean = false): 
 internal data class SwipeControlsContext(
     val runId: Long?, val card: DiscoveryCard?, val profile: ProfileReadModel?,
     val deckEnabled: Boolean, val availabilityEnabled: Boolean,
-    val availability: AvailabilityMode, val replay: Boolean, val canUndo: Boolean,
+    val availability: AvailabilityMode, val canUndo: Boolean,
 )
 
 internal data class HeroIdentity(

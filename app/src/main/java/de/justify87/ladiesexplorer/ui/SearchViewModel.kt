@@ -231,12 +231,13 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
             try {
                 val result = core.search(request, local, control)
                 if (!searchAccepted()) return@launch
-                val cards = core.activeSearchCards(result.searchRunId, _discoverState.value.globalVisibility.effective(result.local))
+                val visibility = _discoverState.value.visibility
+                val cards = core.activeSearchCards(result.searchRunId, result.local, visibility)
                 if (!searchAccepted()) return@launch
                 swipeSession.reset()
                 c.discoveryEpoch++
                 _discoverState.update {
-                    it.copy(cards = swipeSession.queue(cards, active = true), localCards = emptyList(), canUndoSwipe = false, gridUndo = null, swipeRestore = null,
+                    it.copy(cards = swipeSession.queue(cards, it.visibility), localCards = emptyList(), canUndoSwipe = false, gridUndo = null, swipeRestore = null,
                         swipePresentationRevision = it.swipePresentationRevision + 1, nextCursor = null, activeRunId = result.searchRunId,
                         loading = false, loadingMore = false,
                         savedLoadingMore = false, savedRecentLoadingMore = false, error = null)

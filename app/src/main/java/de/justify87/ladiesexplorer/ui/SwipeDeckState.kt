@@ -1,7 +1,14 @@
 package de.justify87.ladiesexplorer.ui
 
 import de.justify87.ladiesexplorer.core.DiscoveryCard
+import de.justify87.ladiesexplorer.core.DiscoveryVisibility
 import de.justify87.ladiesexplorer.core.Preference
+
+internal fun DiscoveryVisibility.allows(preference: Preference): Boolean = when (this) {
+    DiscoveryVisibility.UNRATED -> preference == Preference.NONE
+    DiscoveryVisibility.LIKED_OR_FAVORITE -> preference == Preference.LIKE || preference == Preference.FAVORITE
+    DiscoveryVisibility.ALL -> preference != Preference.DISLIKE
+}
 
 /** The executed run owns membership and filtering; the deck only traverses. */
 internal data class SwipeStep(
@@ -15,7 +22,6 @@ internal data class SwipeStep(
 )
 
 internal class SwipeSession {
-    var replayLikes: Boolean = true
     private val history = mutableListOf<SwipeStep>()
     private val skippedIds = mutableSetOf<Long>()
     private var restoredListingId: Long? = null
@@ -102,20 +108,23 @@ internal class SwipeSession {
         restoredPosition = null
     }
 
-    fun queue(cards: List<DiscoveryCard>, active: Boolean): List<DiscoveryCard> {
+    fun queue(
+        cards: List<DiscoveryCard>,
+        visibility: DiscoveryVisibility = DiscoveryVisibility.ALL,
+    ): List<DiscoveryCard> {
         val people = excludedPeople.toHashSet()
         val listings = history.mapTo(hashSetOf()) { it.listingId } + skippedIds
         cards.filter { it.listingId in listings }.forEach { people.add(it.personId) }
         val eligible = cards.filter {
-            it.personId !in people && it.listingId !in listings &&
-                (if (active) replayLikes || (it.preference != Preference.LIKE && it.preference != Preference.FAVORITE)
-                else it.preference == Preference.NONE)
+            it.personId !in people && it.listingId !in listings && visibility.allows(it.preference)
         }
         // Undo restores the just-visited listing even if a later refresh changed ordering.
         val restored = eligible.firstOrNull { it.listingId == restoredListingId }
         // An explicit open is not a visit, and may target a previously traversed card.
         // It is still restricted to the current membership and exact owner.
-        val focused = cards.firstOrNull { explicitStart == (it.listingId to it.personId) }
+        val focused = cards.firstOrNull {
+            explicitStart == (it.listingId to it.personId) && visibility.allows(it.preference)
+        }
         if (focused == null) explicitStart = null
         return (listOfNotNull(focused, restored) + eligible).distinctBy { it.personId }
     }
