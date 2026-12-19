@@ -54,39 +54,17 @@ Aktiver Plan nach [AGENTS §1](../AGENTS.md#1-work-order--und-sitzungsregeln-ver
 
 | Meilenstein | WOs | Ergebnis |
 | --- | --- | --- |
-| M1 Fundament | 01–03 | schlanke Verträge, reduzierte Prüfungen, Gerätetransfer gesperrt |
 | M2 Architektur | 04–06 | einfaches Schreibmodell, kleine ViewModels |
 | M3 Kernflows | 07–11 | Bewerten, Sichtbarkeit, Suche, Neuigkeiten |
 | M4 Beobachten und Profil | 12–14 | Hintergrundprüfung, Profil, Zusammenführen |
 | M5 Karte | 15–16 | Nähe, Häufungen |
 | M6 Einstellungen und Feinschliff | 17–20 | flache Einstellungen, Speicher, Fehler, Design-Durchgang |
 
-Abhängigkeiten: WO-01 → alle. WO-04 → WO-05 → WO-06 → alle UI-WOs ab WO-07. WO-07 → WO-08. WO-09 → WO-10. WO-11 → WO-12. WO-15 → WO-16. WO-17 → WO-18. WO-20 zuletzt. WO-02 und WO-03 nur nach WO-01, untereinander unabhängig.
+Abhängigkeiten: WO-04 → WO-05 → WO-06 → alle UI-WOs ab WO-07. WO-07 → WO-08. WO-09 → WO-10. WO-11 → WO-12. WO-15 → WO-16. WO-17 → WO-18. WO-20 zuletzt.
 
 ## 4. Work Orders
 
 Gemeinsame Grenzen aller WOs: keine realen Quellzugriffe in Tests, keine privaten Daten in Git, keine abgeschwächten Assertions/Timeouts; neue Abhängigkeiten nur, wo der WO sie nennt. Lesebudget nach [AGENTS §2](../AGENTS.md#2-kontext-und-delegation-verbindlich). UI-WOs gestalten jeden berührten Bildschirm gleich nach dem Designsystem aus DESIGN (WO-01); WO-20 gleicht nur Reste an. Rückgabe < 150 Wörter: Status, Commit-SHA, geänderte Pfade, Befunde.
-
-### WO-01 — Verträge auf Zielbild neu schneiden (M1)
-
-- **Ziel:** PRODUCT, ARCHITECTURE, DESIGN, DECISIONS, WORKFLOWS beschreiben das Zielbild aus §1 knapp und widerspruchsfrei.
-- **Bereiche:** `.project/PRODUCT.md`, `.project/ARCHITECTURE.md`, `DESIGN.md`, `.project/DECISIONS.md`, `.project/WORKFLOWS.md`, `.project/ROADMAP.md`, `AGENTS.md` §3 (nur Links).
-- **Auftrag:** PRODUCT auf Nutzerziele und harte Grenzen kürzen (≤ 120 Zeilen): lokal, keine Telemetrie, keine erfundenen Daten, kein GPS, kein Backup/Import/Export (E1), Bewertung Nein/Gefällt/Favorit + Überspringen (E3, E7), Hintergrundprüfung mit Benachrichtigung (E2), Karte mit Häufungen und Nähe zum Gerätestandort (E4, E8), Neuigkeiten „seit letztem Besuch“. ARCHITECTURE auf Datenhoheit (Rust/SQLite/UniFFI), Netzwerkgrenze, libmpv-Grenze, Hintergrundarbeit und ein einfaches Schreibmodell kürzen (≤ 150 Zeilen): Rust serialisiert Schreibvorgänge, UI liest nach jedem Schreiben neu, Erwartungsprüfungen nur bei Swipe-Undo und Zusammenführen. DESIGN auf Richtwerte und Designsystem (Farben, Typo, Abstände, Komponenten, Navigation) kürzen (≤ 100 Zeilen), keine Pixel-/Prozentpflichten. DECISIONS: D-01 präzisieren (kein Backup/Import/Export), D-09 auf ungefähren Vordergrund-Standort nur zur Entfernungsberechnung lockern (keine Speicherung, kein Hintergrundstandort, Quellorte weiter nur belegt), D-08 bis D-12 prüfen, neue Einträge für E2–E10. WORKFLOWS: PLAN-Regel für mehrere Meilenstein-PRs (§3). ROADMAP: „Nächster Schritt: REF gemäß PLAN.md“, SEC-D2D-01 entfernen (geht in WO-03 auf), L01 behalten.
-- **Abnahme:** Jede Aussage an genau einer Stelle; keine Verweise auf entfallene Begriffe (Run-Token, Drain, Generation, Vorschau-Count, Später, Top 5); `python3 -m unittest discover -s tools -p test_ci_scope.py` grün; reiner Doku-Diff.
-
-### WO-02 — Architekturprüfungen verschlanken (M1)
-
-- **Ziel:** `tools/check_architecture.py` prüft nur noch die harten Grenzen aus der neuen ARCHITECTURE §10.
-- **Bereiche:** `tools/check_architecture.py`, `tools/test_check_architecture.py`, `.github/workflows/android.yml` (nur falls Aufrufe entfallen), `tools/m05-reference.py` (entfernen, falls ohne Nutzer).
-- **Auftrag:** Behalten: Quell-HTTP nur in Rust (ARC-01), keine SQL/Room in Kotlin (ARC-02), keine eingecheckten Bindings/Binaries (ARC-04), libmpv nur lokale Dateien (ARC-07), Backup aus und höchstens `ACCESS_COARSE_LOCATION`, kein Hintergrundstandort im APK (Teil ARC-08). Streichen: kompilierte Signaturprüfung ARC-03, ARC-05/ARC-06 und übrige ARC-08-Feinregeln, sofern WO-01 sie nicht mehr fordert. Tests entsprechend kürzen.
-- **Abnahme:** `python3 tools/check_architecture.py` und `python3 -m unittest discover -s tools -p 'test_*.py'` grün; jede verbleibende Regel hat einen positiven und negativen Test; ARCHITECTURE §10 und Skript stimmen überein.
-
-### WO-03 — Gerätetransfer privater Daten ausschließen (M1)
-
-- **Ziel:** Keine App-Daten in Cloud-Backup oder Gerät-zu-Gerät-Transfer (E1).
-- **Bereiche:** `app/src/main/AndroidManifest.xml`, neue `app/src/main/res/xml/data_extraction_rules.xml` und `backup_rules.xml`, ARC-08-Teil in `tools/check_architecture.py`.
-- **Auftrag:** `allowBackup="false"` behalten; `dataExtractionRules` (API 31+, cloud-backup und device-transfer alle Domains ausschließen) und `fullBackupContent` (API 29–30) setzen; Cross-Platform-Transfer (API 36.1) prüfen und ggf. ausschließen. Prüfung im Skript ergänzen (positiv/negativ).
-- **Abnahme:** Skript-Tests grün; Manifest im gebauten APK enthält die Regeln (CI `scope=android`); Herstellergrenzen im PR offengelegt.
 
 ### WO-04 — Rust: einfaches Schreibmodell (M2)
 
