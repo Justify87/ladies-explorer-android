@@ -26,7 +26,7 @@ FACTORY = r"\bNetworkFetcher\s*\.\s*Factory\s*\("
 PRIVATE = re.compile(r"(?:.*\.(?:har|har\.json|sqlite|sqlite3|sqlite-wal|sqlite-shm|sqlite3-wal|sqlite3-shm|db|db-wal|db-shm)|ladies-debug-.*\.txt|ladies-http-.*\.json|.*ladies-export.*\.zip)", re.I)
 ALLOWED_PERMISSIONS = {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE",
                        "android.permission.ACCESS_WIFI_STATE", "android.permission.ACCESS_COARSE_LOCATION",
-                       PKG + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}
+                       PKG + ".debug.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}
 
 # Mask comments and optionally literals without shifting positions; not a Kotlin parser.
 LEXEME = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|//[^\n]*|/\*')

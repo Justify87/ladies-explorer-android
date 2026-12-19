@@ -81,6 +81,9 @@ class ApkTest(unittest.TestCase):
         self.assertEqual([], manifest_errors(manifest(("android.permission.INTERNET", "android.permission.ACCESS_COARSE_LOCATION"))))
         self.assertEqual(["ARC-08"], rules(manifest_errors(manifest(("android.permission.INTERNET", "android.permission.ACCESS_FINE_LOCATION")))))
         self.assertEqual(["ARC-08"], rules(manifest_errors(manifest(("android.permission.INTERNET", "android.permission.ACCESS_BACKGROUND_LOCATION")))))
+        framework = PKG + ".debug.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        self.assertEqual([], manifest_errors(manifest(("android.permission.INTERNET", framework))))
+        self.assertEqual(["ARC-08"], rules(manifest_errors(manifest(("android.permission.INTERNET", PKG + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")))))
 
     def test_manifest_backup_and_internet(self):
         self.assertEqual(["ARC-08"], rules(manifest_errors(manifest(allow_backup="true"))))
