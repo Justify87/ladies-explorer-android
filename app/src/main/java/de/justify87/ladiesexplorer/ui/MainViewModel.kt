@@ -183,9 +183,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         submitProfileRecord(encounters, edit, "Begegnung konnte nicht gespeichert werden") {
             val token = edit.token
             when {
-                edit.deleting -> core.deleteEncounter(token.listingId, token.ownerId, checkNotNull(edit.expected))
+                edit.deleting -> core.deleteEncounter(token.listingId, token.ownerId, checkNotNull(edit.expected).encounterId)
                 edit.expected == null -> core.createEncounter(token.listingId, token.ownerId, checkNotNull(values))
-                else -> core.updateEncounter(token.listingId, token.ownerId, edit.expected, checkNotNull(values))
+                else -> core.updateEncounter(token.listingId, token.ownerId, edit.expected.encounterId, checkNotNull(values))
             }
             prices.invalidateAfterCommit(token.ownerId)
         }
@@ -194,9 +194,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         submitProfileRecord(prices, edit, "Preisliste konnte nicht gespeichert werden") {
             val token = edit.token
             when {
-                edit.deleting -> core.deletePriceList(token.listingId, token.ownerId, checkNotNull(edit.expected))
+                edit.deleting -> core.deletePriceList(token.listingId, token.ownerId, checkNotNull(edit.expected).priceListId)
                 edit.expected == null -> core.createPriceList(token.listingId, token.ownerId, checkNotNull(values))
-                else -> core.updatePriceList(token.listingId, token.ownerId, edit.expected, checkNotNull(values))
+                else -> core.updatePriceList(token.listingId, token.ownerId, edit.expected.priceListId, checkNotNull(values))
             }
         }
 
@@ -292,7 +292,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     internal fun toggleProfileFavorite(token: ProfileIdentityToken) =
         mutateRenderedProfile(token, "Favorit konnte nicht geändert werden") {
-            core.setListingFavorite(token.listingId, token.ownerId, token.favorite, !token.favorite)
+            core.setListingFavorite(token.listingId, !token.favorite)
         }
 
     private fun mutateRenderedProfile(
@@ -1072,7 +1072,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val card = action.card
         if (card.preference == target) return
         mutateDiscovery("Entscheidung konnte nicht gespeichert werden", write = {
-            val before = core.setSwipePreference(card.listingId, card.personId, card.preference, target)
+            val before = core.setSwipePreference(card.listingId, card.preference, target)
             _discoverState.update {
                 if (it.actionSurface == ProfileActionSurface.GRID && it.activeRunId == action.runId)
                     it.copy(gridUndo = GridUndoReceipt(action.runId, card.listingId, card.personId, before, target))
@@ -1158,8 +1158,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val row = action.row
         mutateDiscovery("Entscheidung nicht gespeichert", write = {
             val listing = row.card?.listingId
-            if (listing != null) core.setSwipePreference(listing, row.personId, row.preference, preference)
-            else core.setPersonPreferenceIf(row.personId, row.preference, preference)
+            if (listing != null) core.setSwipePreference(listing, row.preference, preference)
+            else core.setPersonPreference(row.personId, preference)
         })
     }
 
@@ -1168,8 +1168,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val row = action.row
         mutateDiscovery("Favorit konnte nicht geändert werden", write = {
             val listing = row.card?.listingId
-            if (listing != null) core.setListingFavorite(listing, row.personId, row.favorite, !row.favorite)
-            else core.setPersonFavoriteIf(row.personId, row.favorite, !row.favorite)
+            if (listing != null) core.setListingFavorite(listing, !row.favorite)
+            else core.setPersonFavorite(row.personId, !row.favorite)
         }, afterWrite = { refreshMap() }, recoverWriteFailure = { refreshMap() })
     }
 
@@ -1217,7 +1217,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         updateNote(personId) { it.copy(error = null) }
         mutateDiscovery("Notiz konnte nicht gespeichert werden", write = {
             try {
-                core.savePersonNote(listingId, personId, draft.expected, note)
+                core.savePersonNote(listingId, personId, note)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (failure: Exception) {

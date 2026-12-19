@@ -57,10 +57,10 @@ class SavedSearchPaneTest {
         override suspend fun update(id: String, name: String, draft: SearchDraft) { write(); loaded = draft }
         override suspend fun rename(id: String, name: String) { renames++; write() }
         override suspend fun delete(id: String) { write(); list = list.filterNot { it.searchId == id } }
-        override suspend fun acknowledge(id: String, revision: Long): Boolean {
+        override suspend fun acknowledge(id: String): Boolean {
             acknowledgements++
             onAck()
-            val accepted = acceptAck && list.any { it.searchId == id && it.revision == revision && it.unreadNewResults }
+            val accepted = acceptAck && list.any { it.searchId == id && it.unreadNewResults }
             if (accepted) list = list.map { if (it.searchId == id) it.copy(unreadNewResults = false) else it }
             return accepted
         }

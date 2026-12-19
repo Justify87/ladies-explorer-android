@@ -1550,11 +1550,6 @@ mod tests {
         assert!(window.cards.iter().all(|c| c.person_id == Some(new_owner)));
         assert!(window.searches[0].unread_new_results);
         assert_ne!(before.searches[0].revision, window.searches[0].revision);
-        assert!(
-            !core
-                .acknowledge_saved_search_revision(saved_id.clone(), before.searches[0].revision)
-                .unwrap()
-        );
         assert!(core.list_saved_searches().unwrap()[0].unread_new_results);
         let map = core
             .map_overview(
@@ -1570,9 +1565,6 @@ mod tests {
                 .all(|profile| profile.person_id == new_owner && profile.favorite)
         );
         assert_eq!(core.person_detail(new_owner).unwrap().listings.len(), 2);
-        assert!(
-            core.acknowledge_saved_search_revision(saved_id, window.searches[0].revision)
-                .unwrap()
-        );
+        assert!(core.acknowledge_saved_search_revision(saved_id).unwrap());
     }
 }

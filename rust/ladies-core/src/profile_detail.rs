@@ -717,7 +717,6 @@ pub(crate) fn save_note(
     core: &LadiesCore,
     listing_id: i64,
     person_id: i64,
-    expected: Option<String>,
     note: Option<String>,
 ) -> Result<(), CoreError> {
     let mut db = core.connection()?;
@@ -738,12 +737,10 @@ pub(crate) fn save_note(
     let note = note.filter(|s| !s.trim().is_empty());
     let changed = tx.execute(
         "UPDATE person_user_state SET private_note=?1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-         WHERE person_id=?2 AND private_note IS ?3", params![note,person_id,expected],
+         WHERE person_id=?2", params![note,person_id],
     )?;
     if changed != 1 {
-        return Err(CoreError::IdentityConflict(
-            "Note has changed; reload before saving".into(),
-        ));
+        return Err(CoreError::PersonNotFound(person_id));
     }
     tx.commit()?;
     Ok(())
@@ -1013,13 +1010,9 @@ mod tests {
             .unwrap();
         core.set_preference(person, Preference::Like).unwrap();
         core.set_favorite(person, true).unwrap();
-        save_note(&core, listing, person, None, Some("First".into())).unwrap();
+        save_note(&core, listing, person, Some("First".into())).unwrap();
         assert!(matches!(
-            save_note(&core, listing, person, None, Some("Stale".into())),
-            Err(CoreError::IdentityConflict(reason)) if reason == "Note has changed; reload before saving"
-        ));
-        assert!(matches!(
-            save_note(&core, listing, other, None, Some("Wrong".into())),
+            save_note(&core, listing, other, Some("Wrong".into())),
             Err(CoreError::IdentityConflict(reason)) if reason == "Note owner changed; reopen profile"
         ));
         assert!(matches!(
@@ -1030,14 +1023,7 @@ mod tests {
             person_note(&core, listing, person).unwrap().as_deref(),
             Some("First")
         );
-        save_note(
-            &core,
-            listing,
-            person,
-            Some("First".into()),
-            Some(" ".into()),
-        )
-        .unwrap();
+        save_note(&core, listing, person, Some(" ".into())).unwrap();
         assert!(person_note(&core, listing, person).unwrap().is_none());
         let state = core.get_person(person).unwrap().unwrap();
         assert!(state.favorite);

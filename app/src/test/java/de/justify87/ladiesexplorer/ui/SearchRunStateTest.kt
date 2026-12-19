@@ -479,8 +479,8 @@ class SearchRunStateTest {
             search = search.copy(activeCards = listOf(card(1), stored))
             discovery = discovery.copy(cards = swipe.queue(search.activeCards, true))
         }
-        val write: suspend (Long, Long, Preference?, Preference) -> Preference = { listing, owner, expected, target ->
-            check(listing == stored.listingId && owner == stored.personId && expected == stored.preference)
+        val write: suspend (Long, Preference?, Preference) -> Preference = { listing, expected, target ->
+            check(listing == stored.listingId && expected == stored.preference)
             val before = stored.preference
             stored = stored.copy(preference = target)
             before

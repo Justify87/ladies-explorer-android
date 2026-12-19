@@ -557,15 +557,8 @@ pub(crate) fn delete(core: &LadiesCore, id: String) -> Result<(), CoreError> {
     Ok(())
 }
 
-pub(crate) fn acknowledge_revision(
-    core: &LadiesCore,
-    id: String,
-    expected: i64,
-) -> Result<bool, CoreError> {
+pub(crate) fn acknowledge_revision(core: &LadiesCore, id: String) -> Result<bool, CoreError> {
     let db = core.connection()?;
-    if revision(&db)? != expected {
-        return Ok(false);
-    }
     Ok(db.execute(
         "UPDATE saved_searches SET unread_new_results=0 WHERE saved_search_id=?1 AND unread_new_results=1",
         [id],
@@ -986,16 +979,13 @@ mod tests {
             .unwrap();
         let second = window(&core, id.clone(), 10).unwrap();
         assert_ne!(first.searches[0].revision, second.searches[0].revision);
-        assert!(!acknowledge_revision(&core, id.clone(), first.searches[0].revision).unwrap());
         core.set_favorite(person, true).unwrap();
         let third = window(&core, id.clone(), 10).unwrap();
         assert_ne!(second.searches[0].revision, third.searches[0].revision);
-        assert!(!acknowledge_revision(&core, id.clone(), second.searches[0].revision).unwrap());
-        core.save_person_note(listing, person, None, Some("fixture".into()))
+        core.save_person_note(listing, person, Some("fixture".into()))
             .unwrap();
         let fourth = window(&core, id.clone(), 10).unwrap();
         assert_ne!(third.searches[0].revision, fourth.searches[0].revision);
-        assert!(!acknowledge_revision(&core, id.clone(), third.searches[0].revision).unwrap());
         assert_eq!(fourth.cards.len(), 1);
         assert_eq!(fourth.cards[0].listing_id, Some(listing));
         assert_eq!(fourth.cards[0].person_id, Some(person));
@@ -1003,7 +993,7 @@ mod tests {
     }
 
     #[test]
-    fn changed_baseline_reloads_window_and_rejects_stale_acknowledgement() {
+    fn changed_baseline_reloads_window_with_fresh_order() {
         let core = LadiesCore::new(":memory:".into()).unwrap();
         let id = save(&core, "Window".into(), SearchRequest::for_test()).unwrap();
         let other = save(&core, "Other".into(), SearchRequest::for_test()).unwrap();
@@ -1024,12 +1014,6 @@ mod tests {
         assert!(window_before.has_more);
         assert_eq!(window_before.cards[0].result_key, "a");
         assert_eq!(window_before.cards[1].result_key, "b");
-        let version = window_before
-            .searches
-            .iter()
-            .find(|s| s.search_id == id)
-            .unwrap()
-            .revision;
         core.connection()
             .unwrap()
             .execute(
@@ -1037,7 +1021,6 @@ mod tests {
                 [&id],
             )
             .unwrap();
-        assert!(!acknowledge_revision(&core, id.clone(), version).unwrap());
         let fresh = window(&core, id.clone(), 4).unwrap();
         assert!(!fresh.has_more);
         assert_eq!(
@@ -1050,7 +1033,7 @@ mod tests {
         );
         let info = fresh.searches.iter().find(|s| s.search_id == id).unwrap();
         assert!(info.unread_new_results);
-        assert!(acknowledge_revision(&core, id.clone(), info.revision).unwrap());
+        assert!(acknowledge_revision(&core, id.clone()).unwrap());
         assert!(
             !list(&core)
                 .unwrap()
@@ -1355,8 +1338,7 @@ mod tests {
         );
         drop(db);
         assert!(list(&core).unwrap()[0].unread_new_results);
-        let info = list(&core).unwrap().remove(0);
-        assert!(acknowledge_revision(&core, id.clone(), info.revision).unwrap());
+        assert!(acknowledge_revision(&core, id.clone()).unwrap());
         assert!(!list(&core).unwrap()[0].unread_new_results);
         let mut changed = core.load_search_definition(id.clone()).unwrap();
         changed.query.radius_km = 30;

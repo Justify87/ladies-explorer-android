@@ -419,8 +419,8 @@ class ProfileRestoreDeviceTest {
         lateinit var capture: SwipePresentationCapture
         lateinit var services: (Int) -> Unit
         lateinit var undoList: LazyListState
-        val write: suspend (Long, Long, Preference?, Preference) -> Preference = { listing, owner, expected, target ->
-            check(listing == 4L && owner == 1L && native == expected)
+        val write: suspend (Long, Preference?, Preference) -> Preference = { listing, expected, target ->
+            check(listing == 4L && native == expected)
             val previous = native
             native = target
             writes++

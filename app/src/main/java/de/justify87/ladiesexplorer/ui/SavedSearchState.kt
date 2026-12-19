@@ -77,7 +77,7 @@ internal interface SavedSearchAccess {
     suspend fun update(id: String, name: String, draft: SearchDraft)
     suspend fun rename(id: String, name: String)
     suspend fun delete(id: String)
-    suspend fun acknowledge(id: String, revision: Long): Boolean
+    suspend fun acknowledge(id: String): Boolean
     fun prepareCheck(id: String): SavedCheck
 }
 
@@ -92,7 +92,7 @@ internal class SavedSearchStore(private val core: CoreStore) : SavedSearchAccess
     override suspend fun update(id: String, name: String, draft: SearchDraft) { core.updateSavedSearch(id, name, draft.request(), draft.local) }
     override suspend fun rename(id: String, name: String) { core.renameSavedSearch(id, name) }
     override suspend fun delete(id: String) { core.deleteSavedSearch(id) }
-    override suspend fun acknowledge(id: String, revision: Long) = core.acknowledgeSavedSearch(id, revision)
+    override suspend fun acknowledge(id: String) = core.acknowledgeSavedSearch(id)
     override fun prepareCheck(id: String): SavedCheck {
         val control = RequestControl()
         return SavedCheck({ core.runSavedSearch(id, control) }, control::cancel)
@@ -374,7 +374,7 @@ internal class SavedSearchController(
             return
         }
         operation(SavedOperation.Write) {
-            val accepted = store.acknowledge(action.id, action.revision)
+            val accepted = store.acknowledge(action.id)
             reload(committed = accepted)
             if (!accepted) {
                 markResultDirty()

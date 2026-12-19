@@ -386,10 +386,9 @@ impl LadiesCore {
         &self,
         listing_id: i64,
         person_id: i64,
-        expected: Option<String>,
         note: Option<String>,
     ) -> Result<(), CoreError> {
-        profile_detail::save_note(self, listing_id, person_id, expected, note)
+        profile_detail::save_note(self, listing_id, person_id, note)
     }
 
     pub fn encounters(&self, listing_id: i64, person_id: i64) -> Result<Vec<Encounter>, CoreError> {
@@ -409,19 +408,19 @@ impl LadiesCore {
         &self,
         listing_id: i64,
         person_id: i64,
-        expected: Encounter,
+        encounter_id: i64,
         values: EncounterValues,
     ) -> Result<Encounter, CoreError> {
-        encounters::update(self, listing_id, person_id, expected, values)
+        encounters::update(self, listing_id, person_id, encounter_id, values)
     }
 
     pub fn delete_encounter(
         &self,
         listing_id: i64,
         person_id: i64,
-        expected: Encounter,
+        encounter_id: i64,
     ) -> Result<(), CoreError> {
-        encounters::delete(self, listing_id, person_id, expected)
+        encounters::delete(self, listing_id, person_id, encounter_id)
     }
 
     pub fn price_overview(
@@ -445,19 +444,19 @@ impl LadiesCore {
         &self,
         listing_id: i64,
         person_id: i64,
-        expected: PriceList,
+        price_list_id: i64,
         values: PriceListValues,
     ) -> Result<PriceList, CoreError> {
-        prices::update(self, listing_id, person_id, expected, values)
+        prices::update(self, listing_id, person_id, price_list_id, values)
     }
 
     pub fn delete_price_list(
         &self,
         listing_id: i64,
         person_id: i64,
-        expected: PriceList,
+        price_list_id: i64,
     ) -> Result<(), CoreError> {
-        prices::delete(self, listing_id, person_id, expected)
+        prices::delete(self, listing_id, person_id, price_list_id)
     }
 
     pub fn compare_snapshots(
@@ -602,12 +601,8 @@ impl LadiesCore {
         saved_search::window(self, id, limit)
     }
 
-    pub fn acknowledge_saved_search_revision(
-        &self,
-        id: String,
-        revision: i64,
-    ) -> Result<bool, CoreError> {
-        saved_search::acknowledge_revision(self, id, revision)
+    pub fn acknowledge_saved_search_revision(&self, id: String) -> Result<bool, CoreError> {
+        saved_search::acknowledge_revision(self, id)
     }
 
     pub fn rename_saved_search(&self, id: String, name: String) -> Result<(), CoreError> {
@@ -645,34 +640,32 @@ impl LadiesCore {
         })
     }
 
-    /// CAS for a saved person that has no displayable listing.
-    pub fn set_person_preference_if(
-        &self,
-        person_id: i64,
-        expected: Preference,
-        preference: Preference,
-    ) -> Result<(), CoreError> {
-        let db = self.connection()?;
-        let changed = db.execute(
-            "UPDATE person_user_state SET preference=?1,
-             updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-             WHERE person_id=?2 AND preference=?3",
-            params![preference.as_db(), person_id, expected.as_db()],
-        )?;
-        if changed != 1 {
-            return Err(CoreError::IdentityConflict(
-                "Person oder Präferenz seit Anzeige geändert".into(),
-            ));
-        }
-        Ok(())
-    }
-
-    // Validate canonical owner and expected undo preference in the same write transaction.
+    /// Writes the preference of the listing's current owner. Swipes are not
+    /// checked against earlier reads; the owner is always the stored canonical one.
     pub fn set_swipe_preference(
         &self,
         listing_id: i64,
-        expected_person_id: i64,
-        expected_preference: Option<Preference>,
+        preference: Preference,
+    ) -> Result<Preference, CoreError> {
+        self.write_swipe_preference(listing_id, None, preference)
+    }
+
+    /// Restores a swipe only while the stored preference still equals the value
+    /// the swipe left behind.
+    pub fn undo_swipe_preference(
+        &self,
+        listing_id: i64,
+        expected: Preference,
+        restore: Preference,
+    ) -> Result<(), CoreError> {
+        self.write_swipe_preference(listing_id, Some(expected), restore)
+            .map(|_| ())
+    }
+
+    fn write_swipe_preference(
+        &self,
+        listing_id: i64,
+        expected: Option<Preference>,
         preference: Preference,
     ) -> Result<Preference, CoreError> {
         let mut db = self.connection()?;
@@ -686,13 +679,8 @@ impl LadiesCore {
             )
             .optional()?
             .ok_or(CoreError::ListingNotFound(listing_id))?;
-        if owner != expected_person_id {
-            return Err(CoreError::IdentityConflict(
-                "Personenzuordnung geändert; bitte Deck aktualisieren.".into(),
-            ));
-        }
         let before = Preference::from_db(&raw)?;
-        if expected_preference.is_some_and(|expected| expected != before) {
+        if expected.is_some_and(|expected| expected != before) {
             return Err(CoreError::IdentityConflict(
                 "Präferenz inzwischen geändert; Undo nicht möglich.".into(),
             ));
@@ -706,49 +694,16 @@ impl LadiesCore {
         Ok(before)
     }
 
-    /// Compare and set the displayed favorite value only for the rendered listing owner.
-    pub fn set_listing_favorite(
-        &self,
-        listing_id: i64,
-        expected_person_id: i64,
-        expected_favorite: bool,
-        favorite: bool,
-    ) -> Result<(), CoreError> {
+    pub fn set_listing_favorite(&self, listing_id: i64, favorite: bool) -> Result<(), CoreError> {
         let db = self.connection()?;
         let changed = db.execute(
             "UPDATE person_user_state SET favorite=?1,
              updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-             WHERE person_id=?2 AND favorite=?3 AND EXISTS(
-                SELECT 1 FROM listings WHERE listing_id=?4 AND person_id=?2
-             )",
-            params![favorite, expected_person_id, expected_favorite, listing_id],
+             WHERE person_id=(SELECT person_id FROM listings WHERE listing_id=?2)",
+            params![favorite, listing_id],
         )?;
         if changed != 1 {
-            return Err(CoreError::IdentityConflict(
-                "Listing owner or favorite changed".into(),
-            ));
-        }
-        Ok(())
-    }
-
-    /// CAS for a saved person that has no displayable listing.
-    pub fn set_person_favorite_if(
-        &self,
-        person_id: i64,
-        expected: bool,
-        favorite: bool,
-    ) -> Result<(), CoreError> {
-        let db = self.connection()?;
-        let changed = db.execute(
-            "UPDATE person_user_state SET favorite=?1,
-             updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-             WHERE person_id=?2 AND favorite=?3",
-            params![favorite, person_id, expected],
-        )?;
-        if changed != 1 {
-            return Err(CoreError::IdentityConflict(
-                "Person oder Favoritenzustand seit Anzeige geändert".into(),
-            ));
+            return Err(CoreError::ListingNotFound(listing_id));
         }
         Ok(())
     }
@@ -872,66 +827,34 @@ mod tests {
     }
 
     #[test]
-    fn saved_person_without_listing_writes_only_from_expected_state() {
-        let core = memory_core();
-        let person = core.create_person(None).unwrap();
-        core.set_person_preference_if(person, Preference::None, Preference::Like)
-            .unwrap();
-        assert!(matches!(
-            core.set_person_preference_if(person, Preference::None, Preference::Dislike),
-            Err(CoreError::IdentityConflict(_))
-        ));
-        core.set_person_favorite_if(person, false, true).unwrap();
-        assert!(matches!(
-            core.set_person_favorite_if(person, false, false),
-            Err(CoreError::IdentityConflict(_))
-        ));
-        assert!(matches!(
-            core.set_person_preference_if(999, Preference::None, Preference::Like),
-            Err(CoreError::IdentityConflict(_))
-        ));
-        let saved = core.get_person(person).unwrap().unwrap();
-        assert_eq!(saved.preference, Preference::Like);
-        assert!(saved.favorite);
-    }
-
-    #[test]
-    fn listing_favorite_checks_owner_and_expected_value_atomically() {
+    fn listing_favorite_writes_canonical_owner_and_rejects_unknown_listing() {
         let core = memory_core();
         let owner = core.create_person(None).unwrap();
-        let other = core.create_person(None).unwrap();
         let listing = core
             .add_listing(owner, None, "LADIES".into(), "favorite".into(), None)
             .unwrap();
-        core.set_listing_favorite(listing, owner, false, true)
-            .unwrap();
-        assert!(matches!(
-            core.set_listing_favorite(listing, owner, false, false),
-            Err(CoreError::IdentityConflict(_))
-        ));
-        assert!(matches!(
-            core.set_listing_favorite(listing, other, false, true),
-            Err(CoreError::IdentityConflict(_))
-        ));
+        core.set_listing_favorite(listing, true).unwrap();
         assert!(core.get_person(owner).unwrap().unwrap().favorite);
-        assert!(!core.get_person(other).unwrap().unwrap().favorite);
-        core.set_listing_favorite(listing, owner, true, false)
-            .unwrap();
+        core.set_listing_favorite(listing, false).unwrap();
         assert!(!core.get_person(owner).unwrap().unwrap().favorite);
+        assert!(matches!(
+            core.set_listing_favorite(999, true),
+            Err(CoreError::ListingNotFound(999))
+        ));
     }
 
     #[test]
-    fn listing_preference_rejects_stale_value_and_changed_owner_without_retargeting() {
+    fn undo_swipe_rejects_stale_value_and_follows_canonical_owner() {
         let core = memory_core();
         let first = core.create_person(None).unwrap();
         let second = core.create_person(None).unwrap();
         let listing = core
             .add_listing(first, None, "LADIES".into(), "preference".into(), None)
             .unwrap();
-        core.set_swipe_preference(listing, first, Some(Preference::None), Preference::Like)
+        core.set_swipe_preference(listing, Preference::Like)
             .unwrap();
         assert!(matches!(
-            core.set_swipe_preference(listing, first, Some(Preference::None), Preference::Dislike),
+            core.undo_swipe_preference(listing, Preference::None, Preference::Dislike),
             Err(CoreError::IdentityConflict(_))
         ));
         core.connection()
@@ -941,23 +864,16 @@ mod tests {
                 params![second, listing],
             )
             .unwrap();
-        assert!(matches!(
-            core.set_swipe_preference(listing, first, Some(Preference::Like), Preference::Dislike),
-            Err(CoreError::IdentityConflict(_))
-        ));
-        assert!(matches!(
-            core.set_listing_favorite(listing, first, false, true),
-            Err(CoreError::IdentityConflict(_))
-        ));
+        core.undo_swipe_preference(listing, Preference::None, Preference::Dislike)
+            .unwrap();
         assert_eq!(
             core.get_person(first).unwrap().unwrap().preference,
             Preference::Like
         );
         assert_eq!(
             core.get_person(second).unwrap().unwrap().preference,
-            Preference::None
+            Preference::Dislike
         );
-        assert!(!core.get_person(second).unwrap().unwrap().favorite);
     }
 
     #[test]
@@ -986,7 +902,7 @@ mod tests {
                 .add_listing(id, None, "LADIES".into(), "persisted".into(), None)
                 .unwrap();
             core.set_favorite(id, true).unwrap();
-            core.save_person_note(listing, id, None, Some("Local note".into()))
+            core.save_person_note(listing, id, Some("Local note".into()))
                 .unwrap();
         }
         let again = LadiesCore::new(path).unwrap();
@@ -1110,27 +1026,21 @@ mod swipe_preference_tests {
     }
 
     #[test]
-    fn swipe_writes_and_undo_check_owner_and_previous_preference_atomically() {
+    fn swipe_returns_previous_preference_and_undo_checks_current_value() {
         let core = LadiesCore::new(":memory:".into()).unwrap();
         let person = core.create_person(None).unwrap();
-        let other = core.create_person(None).unwrap();
         let listing = core
             .add_listing(person, None, "LADIES".into(), "swipe-fixture".into(), None)
             .unwrap();
         core.set_preference(person, Preference::Dislike).unwrap();
         core.set_favorite(person, true).unwrap();
         assert_eq!(
-            core.set_swipe_preference(listing, person, None, Preference::Like)
+            core.set_swipe_preference(listing, Preference::Like)
                 .unwrap(),
             Preference::Dislike
         );
         assert!(matches!(
-            core.set_swipe_preference(listing, other, None, Preference::None),
-            Err(CoreError::IdentityConflict(reason))
-                if reason == "Personenzuordnung geändert; bitte Deck aktualisieren."
-        ));
-        assert!(matches!(
-            core.set_swipe_preference(listing, person, Some(Preference::None), Preference::Dislike),
+            core.undo_swipe_preference(listing, Preference::None, Preference::Dislike),
             Err(CoreError::IdentityConflict(reason))
                 if reason == "Präferenz inzwischen geändert; Undo nicht möglich."
         ));
@@ -1138,15 +1048,8 @@ mod swipe_preference_tests {
             core.get_person(person).unwrap().unwrap().preference,
             Preference::Like
         );
-        assert_eq!(
-            core.get_person(other).unwrap().unwrap().preference,
-            Preference::None
-        );
-        assert_eq!(
-            core.set_swipe_preference(listing, person, Some(Preference::Like), Preference::Dislike)
-                .unwrap(),
-            Preference::Like
-        );
+        core.undo_swipe_preference(listing, Preference::Like, Preference::Dislike)
+            .unwrap();
         let person = core.get_person(person).unwrap().unwrap();
         assert_eq!(person.preference, Preference::Dislike);
         assert!(person.favorite);
@@ -1160,16 +1063,13 @@ mod swipe_preference_tests {
             .add_listing(person, None, "LADIES".into(), "none-fixture".into(), None)
             .unwrap();
         core.set_favorite(person, true).unwrap();
-        core.save_person_note(listing, person, None, Some("Fixture note".into()))
+        core.save_person_note(listing, person, Some("Fixture note".into()))
             .unwrap();
         core.set_preference(person, Preference::Like).unwrap();
-        assert_eq!(
-            core.set_swipe_preference(listing, person, Some(Preference::Like), Preference::None)
-                .unwrap(),
-            Preference::Like
-        );
+        core.undo_swipe_preference(listing, Preference::Like, Preference::None)
+            .unwrap();
         assert!(
-            core.set_swipe_preference(listing, person, Some(Preference::Like), Preference::Dislike)
+            core.undo_swipe_preference(listing, Preference::Like, Preference::Dislike)
                 .is_err()
         );
         core.set_preference(person, Preference::Dislike).unwrap();

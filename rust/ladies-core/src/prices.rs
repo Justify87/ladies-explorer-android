@@ -114,16 +114,16 @@ fn read_one(db: &Connection, id: i64) -> Result<Option<PriceList>, CoreError> {
     Ok(result)
 }
 
-fn require_current(db: &Connection, person_id: i64, expected: &PriceList) -> Result<(), CoreError> {
-    if expected.person_id != person_id
-        || read_one(db, expected.price_list_id)?.as_ref() != Some(expected)
-    {
-        return Err(CoreError::IdentityConflict(
-            "Price list has changed; reload before editing".into(),
+fn require_owned(db: &Connection, person_id: i64, price_list_id: i64) -> Result<(), CoreError> {
+    let owned: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM price_lists WHERE price_list_id=?1 AND person_id=?2)",
+        params![price_list_id, person_id],
+        |r| r.get(0),
+    )?;
+    if !owned {
+        return Err(CoreError::InvalidInput(
+            "Price list not found for person".into(),
         ));
-    }
-    if let Some(listing) = expected.values.listing_id {
-        require_listing_owner(db, listing, person_id, OWNER_CHANGED)?;
     }
     Ok(())
 }
@@ -210,30 +210,24 @@ pub(crate) fn update(
     core: &LadiesCore,
     listing_id: i64,
     person_id: i64,
-    expected: PriceList,
+    price_list_id: i64,
     values: PriceListValues,
 ) -> Result<PriceList, CoreError> {
     let mut db = core.connection()?;
     let tx = db.transaction()?;
     require_listing_owner(&tx, listing_id, person_id, OWNER_CHANGED)?;
-    require_current(&tx, person_id, &expected)?;
+    require_owned(&tx, person_id, price_list_id)?;
     validate(&tx, person_id, &values)?;
-    if expected.values != values {
-        tx.execute(
-            "UPDATE price_lists SET listing_id=?1,observed_at=?2 WHERE price_list_id=?3",
-            params![
-                values.listing_id,
-                values.observed_at,
-                expected.price_list_id
-            ],
-        )?;
-        // Insert before deleting: the current item IDs are not recycled, even for date-only corrections.
-        insert_items(&tx, expected.price_list_id, &values.items)?;
-        for id in &expected.item_ids {
-            tx.execute("DELETE FROM price_items WHERE price_item_id=?1", [id])?;
-        }
-    }
-    let result = read_one(&tx, expected.price_list_id)?
+    tx.execute(
+        "UPDATE price_lists SET listing_id=?1,observed_at=?2 WHERE price_list_id=?3",
+        params![values.listing_id, values.observed_at, price_list_id],
+    )?;
+    tx.execute(
+        "DELETE FROM price_items WHERE price_list_id=?1",
+        [price_list_id],
+    )?;
+    insert_items(&tx, price_list_id, &values.items)?;
+    let result = read_one(&tx, price_list_id)?
         .ok_or_else(|| CoreError::Storage("Updated price list missing".into()))?;
     tx.commit()?;
     Ok(result)
@@ -243,15 +237,15 @@ pub(crate) fn delete(
     core: &LadiesCore,
     listing_id: i64,
     person_id: i64,
-    expected: PriceList,
+    price_list_id: i64,
 ) -> Result<(), CoreError> {
     let mut db = core.connection()?;
     let tx = db.transaction()?;
     require_listing_owner(&tx, listing_id, person_id, OWNER_CHANGED)?;
-    require_current(&tx, person_id, &expected)?;
+    require_owned(&tx, person_id, price_list_id)?;
     tx.execute(
         "DELETE FROM price_lists WHERE price_list_id=?1",
-        [expected.price_list_id],
+        [price_list_id],
     )?;
     tx.commit()?;
     Ok(())
@@ -274,7 +268,7 @@ mod tests {
     }
 
     #[test]
-    fn history_owner_cas_and_rollback() {
+    fn history_owner_and_rollback() {
         let core = LadiesCore::new(":memory:".into()).unwrap();
         let person = core.create_person(None).unwrap();
         let other = core.create_person(None).unwrap();
@@ -300,7 +294,7 @@ mod tests {
         let mut invalid = original.values.clone();
         invalid.listing_id = Some(foreign);
         assert!(create(&core, listing, person, invalid.clone()).is_err());
-        assert!(update(&core, listing, person, original.clone(), invalid).is_err());
+        assert!(update(&core, listing, person, original.price_list_id, invalid).is_err());
         {
             let db = core.connection().unwrap();
             db.execute_batch(
@@ -324,7 +318,7 @@ mod tests {
             vec![original.clone(), older.clone()]
         );
         assert!(matches!(
-            update(&core, listing, person, original.clone(), failing),
+            update(&core, listing, person, original.price_list_id, failing),
             Err(CoreError::Storage(reason)) if reason.contains("fixture price rollback")
         ));
         assert_eq!(
@@ -335,14 +329,19 @@ mod tests {
             &core,
             listing,
             person,
-            original.clone(),
+            original.price_list_id,
             values("2026-11-24", 99),
         )
         .unwrap();
-        let reverted = update(&core, listing, person, corrected, original.values.clone()).unwrap();
-        assert_ne!(reverted.item_ids, original.item_ids);
-        assert!(delete(&core, listing, person, original).is_err());
-        delete(&core, listing, person, reverted).unwrap();
+        let reverted = update(
+            &core,
+            listing,
+            person,
+            corrected.price_list_id,
+            original.values.clone(),
+        )
+        .unwrap();
+        delete(&core, listing, person, reverted.price_list_id).unwrap();
         assert_eq!(overview(&core, listing, person).unwrap().lists, vec![older]);
         let db = core.connection().unwrap();
         let count: i64 = db
@@ -398,12 +397,18 @@ mod tests {
             })
         );
         let corrected = core
-            .update_encounter(listing, person, paid, encounter("2026-11-23", Some(250)))
+            .update_encounter(
+                listing,
+                person,
+                paid.encounter_id,
+                encounter("2026-11-23", Some(250)),
+            )
             .unwrap();
         let result = overview(&core, listing, person).unwrap();
         assert_eq!(result.last_paid.unwrap().amount_cents, 250);
         assert_eq!(result.lists, latest.lists);
-        core.delete_encounter(listing, person, corrected).unwrap();
+        core.delete_encounter(listing, person, corrected.encounter_id)
+            .unwrap();
         let result = overview(&core, listing, person).unwrap();
         assert_eq!(result.last_paid.unwrap().amount_cents, 700);
         assert_eq!(result.lists, latest.lists);
@@ -419,14 +424,24 @@ mod tests {
         let first = create(&core, listing, person, values("2026-11-24", 100)).unwrap();
         let second = create(&core, listing, person, values("2026-11-24", 200)).unwrap();
         let corrected = core
-            .update_price_list(listing, person, first, values("2026-11-24", 300))
+            .update_price_list(
+                listing,
+                person,
+                first.price_list_id,
+                values("2026-11-24", 300),
+            )
             .unwrap();
         assert_eq!(
             overview(&core, listing, person).unwrap().lists,
             vec![second.clone(), corrected.clone()]
         );
         let older = core
-            .update_price_list(listing, person, second, values("2026-11-23", 200))
+            .update_price_list(
+                listing,
+                person,
+                second.price_list_id,
+                values("2026-11-23", 200),
+            )
             .unwrap();
         assert_eq!(
             overview(&core, listing, person).unwrap().lists,
