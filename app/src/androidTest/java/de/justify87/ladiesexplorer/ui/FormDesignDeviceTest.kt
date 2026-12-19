@@ -26,6 +26,7 @@ import de.justify87.ladiesexplorer.core.DiscoveryVisibility
 import androidx.test.platform.app.InstrumentationRegistry
 import android.content.Context
 import android.content.ContextWrapper
+import de.justify87.ladiesexplorer.core.SavedSearchInfo
 import de.justify87.ladiesexplorer.core.SourceFilterCatalog
 import de.justify87.ladiesexplorer.core.SourceFilterGroup
 import org.junit.Assert.assertEquals
@@ -107,7 +108,6 @@ class FormDesignDeviceTest {
                     search = search, saved = SavedSearchUiState(),
                     canStartSearch = true, canEditDraft = true,
                     onDraftChange = { change -> search = change(SearchDraft.from(search)).applyTo(search) },
-                    onReset = {}, onSaveDefault = {}, onPreviewStart = {}, onPreviewStop = {},
                     onSearch = { submitted.add(it) }, onCancelSearch = {},
                     onSave = {}, onName = {}, onCancelEdit = {},
                     onProfile = {}, modifier = Modifier.width(360.dp).height(560.dp),
@@ -124,36 +124,33 @@ class FormDesignDeviceTest {
     }
 
 
-    @Test fun standardActionIsExplicitAndDoesNotSubmitSearch() {
-        var savedDraft: SearchDraft? = null
+    @Test fun savedSearchRunsOnTapWithUnreadBadgeAndNoDefaultOrResetOrCount() {
+        val item = SavedSearchInfo("s1", "Testsuche", "Teststadt", 20u, null, null, true, true, "", null, 1L)
+        val ran = mutableListOf<SavedSearchInfo>()
         var submitted = 0
         rule.setContent {
             MaterialTheme(colorScheme = ladiesLightColors) {
-                var search by remember { mutableStateOf(SearchUiState()) }
                 SearchScreen(
-                    search = search, saved = SavedSearchUiState(),
+                    search = SearchUiState(),
+                    saved = SavedSearchUiState(searches = listOf(item), listAvailable = true),
                     canStartSearch = true, canEditDraft = true,
-                    onDraftChange = { change -> search = change(SearchDraft.from(search)).applyTo(search) },
-                    onReset = {
-                        search = (savedDraft ?: SearchDraft()).applyTo(search)
-                    },
-                    onSaveDefault = { savedDraft = SearchDraft.from(search) },
-                    onPreviewStart = {}, onPreviewStop = {}, onSearch = { submitted++ },
-                    onCancelSearch = {}, onSave = {}, onName = {}, onCancelEdit = {},
+                    onDraftChange = {}, onSearch = { submitted++ }, onCancelSearch = {},
+                    onSave = {}, onName = {}, onCancelEdit = {},
+                    onRunSaved = { ran.add(it) },
                     onProfile = {}, modifier = Modifier.width(360.dp).height(560.dp),
                 )
             }
         }
-        val city = rule.onNodeWithContentDescription("Ort")
-        city.performScrollTo().performTextReplacement("Teststadt")
-        rule.onNodeWithText("Aktuelle Suche als Standard speichern").performClick()
-        city.performTextReplacement("Andere Stadt")
-        rule.onNodeWithText("Reset").performClick()
+        rule.onNodeWithText("Meine Suchen").assertExists()
+        rule.onNodeWithText("Neu").assertExists()
+        rule.onNodeWithText("Testsuche").performClick()
         rule.runOnIdle {
-            assertEquals("Teststadt", savedDraft?.city)
+            assertEquals(listOf(item), ran)
             assertEquals(0, submitted)
         }
-        city.assertTextContains("Teststadt")
+        rule.onNodeWithText("Suchen").assertExists()
+        rule.onNodeWithText("Reset").assertDoesNotExist()
+        rule.onNodeWithText("Aktuelle Suche als Standard speichern").assertDoesNotExist()
     }
 
     @Test fun filteringOptionsDoesNotClearHiddenSelectionOrSubmit() {
@@ -166,7 +163,6 @@ class FormDesignDeviceTest {
                     search = search, saved = SavedSearchUiState(),
                     canStartSearch = true, canEditDraft = true,
                     onDraftChange = { change -> search = change(SearchDraft.from(search)).applyTo(search) },
-                    onReset = {}, onSaveDefault = {}, onPreviewStart = {}, onPreviewStop = {},
                     onSearch = { submitted++ }, onCancelSearch = {},
                     onSave = {}, onName = {}, onCancelEdit = {},
                     onProfile = {}, modifier = Modifier.width(360.dp).height(560.dp),
@@ -198,7 +194,7 @@ class FormDesignDeviceTest {
                     SearchScreen(
                         search = SearchUiState(), saved = SavedSearchUiState(),
                         canStartSearch = true, canEditDraft = true,
-                        onDraftChange = {}, onReset = {}, onSaveDefault = {}, onPreviewStart = {}, onPreviewStop = {},
+                        onDraftChange = {},
                         onSearch = {}, onCancelSearch = {}, onSave = {}, onName = {}, onCancelEdit = {},
                         onProfile = {}, modifier = Modifier.width(360.dp).height(560.dp),
                     )

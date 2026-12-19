@@ -2,52 +2,19 @@ package de.justify87.ladiesexplorer.ui
 
 import de.justify87.ladiesexplorer.core.DiscoveryCard
 import de.justify87.ladiesexplorer.core.LocalVisibility
+import de.justify87.ladiesexplorer.core.SavedSearchDefinition
 import de.justify87.ladiesexplorer.core.SearchResponse
 import de.justify87.ladiesexplorer.core.SearchRequest
 import de.justify87.ladiesexplorer.core.SourceFilterCatalog
-import de.justify87.ladiesexplorer.core.FrequentFilter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal data class SearchPreviewTarget(val draft: SearchDraft, val editorSession: Long?)
-
-internal fun searchPreviewTarget(search: SearchUiState, saved: SavedSearchUiState): SearchPreviewTarget? {
-    if (!search.defaultReady || search.loading || search.profileOpen || saved.blockingNavigation) return null
-    val editor = saved.editor
-    val draft = when (saved.pane) {
-        SearchPane.Filters -> SearchDraft.from(search)
-        SearchPane.SavedEditor -> editor?.draft ?: return null
-        else -> return null
-    }
-    return SearchPreviewTarget(
-        draft.copy(city = draft.city.trim(), local = defaultLocalVisibility()),
-        editor?.session,
-    )
-}
-
-// Every started filter view has a distinct lease, even for an identical request.
-internal class SearchPreviewLease(val target: SearchPreviewTarget)
-
-internal class SearchPreviewOwner {
-    var current: SearchPreviewLease? = null
-        private set
-
-    fun replace(lease: SearchPreviewLease) { current = lease }
-    fun accepts(lease: SearchPreviewLease) = current === lease
-    fun release(lease: SearchPreviewLease): Boolean {
-        if (!accepts(lease)) return false
-        clear()
-        return true
-    }
-    fun clear() { current = null }
-}
-
 internal fun searchEditable(search: SearchUiState, saved: SavedSearchUiState): Boolean =
     saved.pane == SearchPane.Filters && !saved.busy &&
-        search.defaultReady && !search.defaultSaving && !search.loading && !search.actionBusy && !search.profileOpen
+        search.lastSearchReady && !search.loading && !search.actionBusy && !search.profileOpen
 
 // The native projection resolves criteria from the persisted run or saved result, never the draft.
 sealed interface ProfileMatchContext {
@@ -134,18 +101,50 @@ internal fun SearchUiState.headerAvailability(): AvailabilityMode =
     response?.query?.let { availabilityMode(decodeSelectedFilters(it.filtersJson)) }
         ?: availabilityMode(selectedFilters)
 
+internal suspend fun loadLastSearchDraft(
+    state: MutableStateFlow<SearchUiState>,
+    readLast: suspend () -> SavedSearchDefinition?,
+    canApply: () -> Boolean,
+): Boolean {
+    try {
+        val definition = readLast() ?: return false
+        if (!canApply()) return false
+        val draft = SearchDraft.from(definition.query, definition.local)
+        state.update { draft.applyTo(it) }
+        return true
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: Exception) {
+        // CoreStore records diagnostics; a missing or unreadable last search keeps defaults.
+        return false
+    } finally {
+        state.update { it.copy(lastSearchReady = true) }
+    }
+}
+
+internal suspend fun persistLastSearch(
+    query: SearchRequest,
+    local: LocalVisibility,
+    saveLast: suspend (SearchRequest, LocalVisibility) -> SavedSearchDefinition,
+) {
+    try {
+        saveLast(query, local)
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: Exception) {
+        // CoreStore records diagnostics; failing to persist must not fail an accepted search run.
+    }
+}
+
 internal suspend fun refreshSearchFilters(
     state: MutableStateFlow<SearchUiState>,
     current: () -> Boolean,
     readCatalog: suspend () -> SourceFilterCatalog,
-    readFrequent: suspend () -> List<FrequentFilter>,
 ) {
     try {
-        // The source catalog is packaged in Rust; only usage counts depend on committed searches.
         val catalog = state.value.filterCatalog ?: readCatalog()
-        val frequent = readFrequent()
         if (current()) state.update {
-            it.copy(filterCatalog = catalog, frequentFilters = frequent, filterError = null)
+            it.copy(filterCatalog = catalog, filterError = null)
         }
     } catch (cancel: CancellationException) {
         throw cancel
@@ -217,27 +216,6 @@ internal data class SearchDraft(
             decodeSelectedFilters(query.filtersJson), local)
     }
 }
-
-internal fun searchCountLabel(
-    state: SearchUiState, draft: SearchDraft, previewMatches: Boolean, allowLastRun: Boolean = true,
-): String {
-    val sourceCount = state.preview?.takeIf {
-        previewMatches && !state.previewLoading && state.previewError == null && it.radiusVerified
-    }?.serverCount
-    if (sourceCount != null) return "$sourceCount laut Quelle"
-    val response = state.response
-    if (allowLastRun && response != null &&
-        SearchDraft.from(response.query, response.local) == draft.copy(city = draft.city.trim())) {
-        return when {
-            state.activeProjectionPending -> "Lokale Treffer werden aktualisiert"
-            state.activeProjectionError != null -> "Lokale Treffer unbekannt"
-            else -> "${state.activeCards.size} zuletzt lokal"
-        }
-    }
-    return if (previewMatches && state.previewLoading) "Quellzahl wird geprüft"
-    else "Quellzahl unbekannt"
-}
-
 
 internal data class DetailRetryAction(
     val session: Long,

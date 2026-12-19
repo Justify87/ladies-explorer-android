@@ -169,8 +169,8 @@ pub use saved_search::{
     LocalVisibility, SavedSearchCard, SavedSearchDefinition, SavedSearchDelta, SavedSearchInfo,
     SavedSearchWindow,
 };
-pub use source::filter::{FrequentFilter, SourceFilterCatalog, SourceFilterGroup};
-pub use source::{ProfileIdentity, ProfileResponse, SearchPreview, SearchRequest, SearchResponse};
+pub use source::filter::{SourceFilterCatalog, SourceFilterGroup};
+pub use source::{ProfileIdentity, ProfileResponse, SearchRequest, SearchResponse};
 
 /// One coherent local read for both swipe and standalone profiles.
 #[derive(Debug, Clone, uniffi::Record)]
@@ -291,16 +291,6 @@ impl LadiesCore {
             .export(std::path::Path::new(&directory))
             .map(|p| p.to_string_lossy().into_owned())
             .map_err(|e| CoreError::Storage(format!("HAR export failed: {e}")))
-    }
-
-    pub fn preview_source(
-        &self,
-        query: SearchRequest,
-        control: Arc<RequestControl>,
-    ) -> Result<SearchPreview, CoreError> {
-        self.diagnostics.timed("SEARCH", "preview_source", || {
-            source::preview(self, query, &control)
-        })
     }
 
     pub fn search_source(
@@ -575,20 +565,16 @@ impl LadiesCore {
         source::profile_identity(self, listing_id)
     }
 
-    pub fn frequent_filters(&self) -> Result<Vec<FrequentFilter>, CoreError> {
-        source::filter::frequent(self)
+    pub fn load_last_search(&self) -> Result<Option<SavedSearchDefinition>, CoreError> {
+        saved_search::load_last(self)
     }
 
-    pub fn load_default_search(&self) -> Result<Option<SavedSearchDefinition>, CoreError> {
-        saved_search::load_default(self)
-    }
-
-    pub fn save_default_search(
+    pub fn save_last_search(
         &self,
         request: SearchRequest,
         local: LocalVisibility,
     ) -> Result<SavedSearchDefinition, CoreError> {
-        saved_search::save_default(self, request, local)
+        saved_search::save_last(self, request, local)
     }
 
     pub fn save_search_definition(

@@ -54,21 +54,32 @@ fn encode_definition(definition: &SavedSearchDefinition) -> Result<String, CoreE
     serde_json::to_string(definition).map_err(|e| CoreError::Storage(e.to_string()))
 }
 
-const DEFAULT_SEARCH_KEY: &str = "search:default";
+const LAST_SEARCH_KEY: &str = "search:last";
+const LEGACY_DEFAULT_SEARCH_KEY: &str = "search:default";
 
-pub(crate) fn load_default(core: &LadiesCore) -> Result<Option<SavedSearchDefinition>, CoreError> {
-    let raw: Option<String> = core
-        .connection()?
+pub(crate) fn load_last(core: &LadiesCore) -> Result<Option<SavedSearchDefinition>, CoreError> {
+    let db = core.connection()?;
+    let raw: Option<String> = db
         .query_row(
             "SELECT value_json FROM app_settings WHERE key=?1",
-            [DEFAULT_SEARCH_KEY],
+            [LAST_SEARCH_KEY],
             |row| row.get(0),
         )
         .optional()?;
+    let raw = match raw {
+        Some(value) => Some(value),
+        None => db
+            .query_row(
+                "SELECT value_json FROM app_settings WHERE key=?1",
+                [LEGACY_DEFAULT_SEARCH_KEY],
+                |row| row.get(0),
+            )
+            .optional()?,
+    };
     raw.as_deref().map(decode_definition).transpose()
 }
 
-pub(crate) fn save_default(
+pub(crate) fn save_last(
     core: &LadiesCore,
     query: SearchRequest,
     local: LocalVisibility,
@@ -83,7 +94,7 @@ pub(crate) fn save_default(
         "INSERT INTO app_settings(key,value_json) VALUES (?1,?2)
          ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,
          updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
-        params![DEFAULT_SEARCH_KEY, encoded],
+        params![LAST_SEARCH_KEY, encoded],
     )?;
     Ok(definition)
 }
@@ -860,11 +871,26 @@ mod tests {
     use super::*;
     use crate::source::SearchResponse;
     #[test]
-    fn default_definition_roundtrip_is_independent_of_saved_searches() {
+    fn last_search_roundtrip_falls_back_from_legacy_default_and_stays_independent() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("default.sqlite");
+        let path = directory.path().join("last.sqlite");
         let core = LadiesCore::new(path.to_string_lossy().into_owned()).unwrap();
-        assert!(load_default(&core).unwrap().is_none());
+        assert!(load_last(&core).unwrap().is_none());
+        let legacy = SavedSearchDefinition {
+            query: source::filter::canonicalize_request(SearchRequest::for_test()).unwrap(),
+            local: LocalVisibility::default(),
+        };
+        core.connection()
+            .unwrap()
+            .execute(
+                "INSERT INTO app_settings(key,value_json) VALUES (?1,?2)",
+                params![
+                    LEGACY_DEFAULT_SEARCH_KEY,
+                    encode_definition(&legacy).unwrap()
+                ],
+            )
+            .unwrap();
+        assert_eq!(load_last(&core).unwrap(), Some(legacy));
         let id = save(&core, "Unchanged".into(), SearchRequest::for_test()).unwrap();
         let before = definition(&core, &id).unwrap();
         let mut query = SearchRequest::for_test();
@@ -874,13 +900,13 @@ mod tests {
             video_only: true,
             ..LocalVisibility::default()
         };
-        let expected = save_default(&core, query.clone(), local.clone()).unwrap();
+        let expected = save_last(&core, query.clone(), local.clone()).unwrap();
         query.radius_km = 99;
-        assert!(save_default(&core, query, local).is_err());
+        assert!(save_last(&core, query, local).is_err());
         assert_eq!(definition(&core, &id).unwrap(), before);
         drop(core);
         let reopened = LadiesCore::new(path.to_string_lossy().into_owned()).unwrap();
-        assert_eq!(load_default(&reopened).unwrap(), Some(expected));
+        assert_eq!(load_last(&reopened).unwrap(), Some(expected));
         assert_eq!(definition(&reopened, &id).unwrap(), before);
     }
 

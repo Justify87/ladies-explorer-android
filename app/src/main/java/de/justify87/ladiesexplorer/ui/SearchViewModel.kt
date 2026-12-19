@@ -7,24 +7,20 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Suche: Entwurf, Vorschau, Standard, Quellsuche und Verfügbarkeitsprüfung. */
+/** Suche: Entwurf, letzte Suche, Quellsuche und Verfügbarkeitsprüfung. */
 class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
-    private var defaultSearchDraft = SearchDraft()
+    private var draftEdited = false
+    private var loadingSavedSearch = false
     private var searchRun: Job? = null
     private var searchControl: RequestControl? = null
     private var searchTicket = 0L
-    private var previewControl: RequestControl? = null
-    private var previewJob: Job? = null
     private var filterJob: Job? = null
-    private val previewOwner = SearchPreviewOwner()
     val searchUiState: StateFlow<SearchUiState> = c.searchFlow
     internal val savedSearch get() = c.savedSearch
     private val core = c.core
@@ -37,21 +33,10 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
 
     init {
         c.onSourceSearchFinished = { refreshAfterSourceSearch() }
-        c.cancelSearchWork = { clearPreview(); invalidateActiveSearch() }
+        c.cancelSearchWork = { invalidateActiveSearch() }
         viewModelScope.launch {
-            try {
-                core.loadDefaultSearch()?.let { definition ->
-                    defaultSearchDraft = SearchDraft.from(definition.query, definition.local)
-                    _searchUiState.update { defaultSearchDraft.applyTo(it) }
-                }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (failure: Exception) {
-                _searchUiState.update {
-                    it.copy(defaultStatus = "Suchstandard konnte nicht geladen werden: ${failure.message.orEmpty()}")
-                }
-            } finally {
-                _searchUiState.update { it.copy(defaultReady = true) }
+            loadLastSearchDraft(_searchUiState, core::loadLastSearch) {
+                !draftEdited && searchRun == null && _searchUiState.value.response == null
             }
         }
         refreshSearchDefinitions()
@@ -73,98 +58,14 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
         _searchUiState.update { it.copy(searchCancelling = true) }
     }
 
-    private fun cancelPreview() {
-        previewControl?.cancel()
-        previewControl = null
-        previewJob?.cancel()
-        previewJob = null
-        _searchUiState.update { it.copy(previewLoading = false) }
-    }
-
-    internal fun beginPreview(lease: SearchPreviewLease) {
-        if (searchPreviewTarget(_searchUiState.value, savedSearch.state.value) != lease.target) return
-        previewOwner.replace(lease)
-        schedulePreview()
-    }
-
-    internal fun endPreview(lease: SearchPreviewLease) {
-        if (previewOwner.release(lease)) clearPreview()
-    }
-
-    internal fun clearPreview() {
-        previewOwner.clear()
-        cancelPreview()
-        _searchUiState.update { it.copy(preview = null, previewError = null, previewTarget = null,
-            previewEditorSession = null) }
-    }
-
-    private fun schedulePreview() {
-        cancelPreview()
-        val lease = previewOwner.current
-        val target = lease?.target?.takeIf { it == searchPreviewTarget(_searchUiState.value, savedSearch.state.value) }
-        val input = target?.draft?.request()
-        _searchUiState.update { it.copy(preview = null, previewError = null, previewTarget = input,
-            previewEditorSession = target?.editorSession) }
-        if (lease == null || input == null || input.city.isBlank()) return
-        val control = RequestControl()
-        previewControl = control
-        _searchUiState.update { it.copy(previewLoading = true) }
-        previewJob = viewModelScope.launch {
-            fun current() = isActive && previewOwner.accepts(lease) &&
-                searchPreviewTarget(_searchUiState.value, savedSearch.state.value) == lease.target
-            try {
-                delay(350)
-                if (!current()) return@launch
-                val result = core.preview(input, control)
-                if (current()) _searchUiState.update { it.copy(preview = result, previewLoading = false) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                if (current()) _searchUiState.update {
-                    it.copy(previewLoading = false, previewError = failure.message ?: "Vorschau nicht verfügbar")
-                }
-            } finally {
-                if (isActive) {
-                    previewControl = null
-                    previewJob = null
-                    _searchUiState.update { it.copy(previewLoading = false) }
-                }
-            }
-        }
-    }
-
     internal fun editSearchDraft(change: (SearchDraft) -> SearchDraft) {
         val current = _searchUiState.value
         if (!searchEditable(current, savedSearch.state.value)) return
         val draft = SearchDraft.from(current)
         val next = change(draft)
         if (draft == next) return
-        _searchUiState.update { it.applyDraftChange(next.applyTo(it)).copy(defaultStatus = null) }
-    }
-
-    internal fun resetSearchDraft() = editSearchDraft { defaultSearchDraft }
-
-    internal fun saveSearchDefault() {
-        val renderedDraft = SearchDraft.from(_searchUiState.value)
-        if (!searchEditable(_searchUiState.value, savedSearch.state.value) || renderedDraft.city.isBlank()) return
-        _searchUiState.update { it.copy(defaultSaving = true, defaultStatus = null) }
-        viewModelScope.launch {
-            try {
-                withContext(NonCancellable) {
-                    val definition = core.saveDefaultSearch(renderedDraft.request(), renderedDraft.local)
-                    defaultSearchDraft = SearchDraft.from(definition.query, definition.local)
-                    _searchUiState.update { it.copy(defaultStatus = "Suchstandard gespeichert.") }
-                }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (failure: Exception) {
-                _searchUiState.update {
-                    it.copy(defaultStatus = "Suchstandard konnte nicht gespeichert werden: ${failure.message.orEmpty()}")
-                }
-            } finally {
-                _searchUiState.update { it.copy(defaultSaving = false) }
-            }
-        }
+        draftEdited = true
+        _searchUiState.update { it.applyDraftChange(next.applyTo(it)) }
     }
 
     /** Check swipe admission against live state, not the last Compose frame. */
@@ -179,7 +80,7 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
 
     internal fun runDiscoveryAvailability(mode: AvailabilityMode) {
         val search = _searchUiState.value
-        if (hasProfileEditor || !search.defaultReady || search.defaultSaving ||
+        if (hasProfileEditor || !search.lastSearchReady ||
             !discoveryIdle(_discoverState.value, search)) return
         runAvailability(mode)
     }
@@ -195,6 +96,31 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
     internal fun submitSearch(draft: SearchDraft) {
         if (draft.city.isBlank()) return
         startSearch(draft.request(), draft.local)
+    }
+
+    internal fun runSavedSearch(info: SavedSearchInfo) {
+        if (!info.definitionSupported || loadingSavedSearch || hasProfileEditor || searchRun != null ||
+            !_searchUiState.value.lastSearchReady || _searchUiState.value.loading ||
+            savedSearch.state.value.busy || home.state.value.loading || _discoverState.value.busy) return
+        loadingSavedSearch = true
+        draftEdited = true
+        viewModelScope.launch {
+            try {
+                val definition = core.loadSavedSearch(info.searchId)
+                val draft = SearchDraft.from(definition.query, definition.local)
+                if (draft.city.isBlank() || hasProfileEditor || searchRun != null ||
+                    !_searchUiState.value.lastSearchReady || _searchUiState.value.loading ||
+                    savedSearch.state.value.busy || home.state.value.loading || _discoverState.value.busy) return@launch
+                _searchUiState.update { it.applyDraftChange(draft.applyTo(it)) }
+                startSearch(draft.request(), draft.local)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                _searchUiState.update { it.copy(error = failure.message ?: "Gespeicherte Suche konnte nicht geladen werden") }
+            } finally {
+                loadingSavedSearch = false
+            }
+        }
     }
 
     fun refreshSearchDefinitions() {
@@ -213,14 +139,14 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
     private fun refreshFilterCatalog() {
         filterJob?.cancel()
         filterJob = viewModelScope.launch {
-            refreshSearchFilters(_searchUiState, { isActive }, core::sourceFilterCatalog, core::frequentFilters)
+            refreshSearchFilters(_searchUiState, { isActive }, core::sourceFilterCatalog)
         }
     }
 
     private fun startSearch(request: SearchRequest, local: LocalVisibility) {
-        if (hasProfileEditor || searchRun != null ||!_searchUiState.value.defaultReady || _searchUiState.value.defaultSaving || _searchUiState.value.loading || savedSearch.state.value.busy || home.state.value.loading || _discoverState.value.busy) return
+        if (hasProfileEditor || searchRun != null || !_searchUiState.value.lastSearchReady || _searchUiState.value.loading || savedSearch.state.value.busy || home.state.value.loading || _discoverState.value.busy) return
+        draftEdited = true
         c.invalidateSwipeActions(invalidateProfiles = true)
-        cancelPreview()
         val control = RequestControl()
         val ticket = ++searchTicket
         searchControl = control
@@ -243,6 +169,9 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
                         savedLoadingMore = false, savedRecentLoadingMore = false, error = null)
                 }
                 _searchUiState.update { it.acceptRun(result, cards) }
+                withContext(NonCancellable) {
+                    persistLastSearch(result.query, result.local, core::saveLastSearch)
+                }
                 map.refresh()
                 acceptedRun = true
             } catch (cancellation: CancellationException) {
@@ -262,7 +191,6 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
                 savedSearch.refresh()
                 // Preserve source policy for an accepted replacement run.
                 refreshAfterSourceSearch(invalidateProfileWindow = !acceptedRun)
-                if (acceptedRun) clearPreview() else schedulePreview()
             }
         }
         searchRun = run
@@ -270,7 +198,6 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
     }
 
     override fun onCleared() {
-        clearPreview()
         invalidateActiveSearch()
         super.onCleared()
     }

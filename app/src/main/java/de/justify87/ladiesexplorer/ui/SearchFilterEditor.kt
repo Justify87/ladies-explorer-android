@@ -62,7 +62,7 @@ internal fun filterSectionExpanded(key: String, initiallyExpanded: Boolean, flip
 
 internal fun matchesLocalFilterQuery(query: String): Boolean =
     filterTextMatches(query, LOCAL_FILTER_TITLE, PHOTOS_ONLY_LABEL, VIDEO_ONLY_LABEL,
-        UNSUPPORTED_LABEL, "Fotos", "Natürlich", *imageModeLabels.map { it.second }.toTypedArray())
+        UNSUPPORTED_LABEL, "Fotos", *imageModeLabels.map { it.second }.toTypedArray())
 
 @Composable
 internal fun CompactFilterField(value: String, onChange: (String) -> Unit, label: String, enabled: Boolean = true) {
@@ -141,19 +141,6 @@ internal fun LazyListScope.searchFilterEditor(
             } }
         }
     }
-    val frequent = matchingFilterOptions(query, listOf("Häufige Filter", "Top 5"), state.frequentFilters) {
-        if (it.group == "category") categoryLabels[it.value] ?: it.value else it.value
-    }
-    if (frequent.isNotEmpty()) section("frequent", "Häufige Filter", initiallyExpanded = true) {
-        FilterChoices { frequent.forEach { filter ->
-            val category = filter.group == "category"
-            val selected = if (category) state.category == filter.value else filter.value in state.selectedFilters[filter.group].orEmpty()
-            FilterChoice(selected, enabled, if (category) categoryLabels[filter.value] ?: filter.value else filter.value) {
-                if (category) onCategory(if (selected) "" else filter.value)
-                else onToggleFilter(filter.group, filter.value)
-            }
-        } }
-    }
     val availability = matchingFilterOptions(query, listOf("Verfügbarkeit", "Geöffnet"), AvailabilityMode.entries) { it.label }
     if (availability.isNotEmpty()) section("availability", "Verfügbarkeit", initiallyExpanded = true) {
         FilterChoices { availability.forEach { mode ->
@@ -221,9 +208,7 @@ internal fun LazyListScope.searchFilterEditor(
     }
     if (matchesLocalFilterQuery(query)) section("local", LOCAL_FILTER_TITLE) {
         val all = filterTextMatches(query, LOCAL_FILTER_TITLE)
-        val modes = matchingFilterOptions(query, listOf(LOCAL_FILTER_TITLE, "Bilddarstellung"), imageModeLabels) {
-            if (it.first == "NATURAL") it.second + " Natürlich" else it.second
-        }
+        val modes = matchingFilterOptions(query, listOf(LOCAL_FILTER_TITLE, "Bilddarstellung"), imageModeLabels) { it.second }
         if (modes.isNotEmpty()) FilterChoices { modes.forEach { (mode, label) ->
             FilterChoice(state.local.imageMode.ifBlank { "ALL" } == mode, enabled, label) {
                 if (state.local.imageMode.ifBlank { "ALL" } != mode) onLocalVisibility(state.local.copy(imageMode = mode))

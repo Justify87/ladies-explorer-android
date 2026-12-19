@@ -174,7 +174,6 @@ fun LadiesApp(
         profileTouchGate.invalidate()
         if (swipeShell) discoverVm.controller.setSwipeVisible(false)
         discoverVm.setProfileActionSurface(ProfileActionSurface.NONE)
-        searchVm.clearPreview()
         route = route.select(destination)
         // The explicit entry read also consumes any pending overview invalidation.
         if (destination == RootDestination.Search && saved.result == null) searchVm.refreshSearchDefinitions()
@@ -282,7 +281,7 @@ fun LadiesApp(
                     }
                     if (route.root == RootDestination.Discover && route.discovery != DiscoverMode.Swipe) {
                         AvailabilityQuickChoice(search.headerAvailability(),
-                            discoveryIdle(discovery, search) && search.defaultReady && !search.defaultSaving &&
+                            discoveryIdle(discovery, search) && search.lastSearchReady &&
                                 !home.loading && !saved.busy,
                             null, searchVm::runDiscoveryAvailability)
                     }
@@ -465,15 +464,22 @@ fun LadiesApp(
                         onDraftChange = if (pane == SearchPane.SavedEditor) {
                             searchVm.savedSearch::editDraft
                         } else searchVm::editSearchDraft,
-                        onReset = searchVm::resetSearchDraft,
-                        onSaveDefault = searchVm::saveSearchDefault,
-                        onPreviewStart = searchVm::beginPreview,
-                        onPreviewStop = searchVm::endPreview,
                         onSearch = searchVm::submitSearch,
                         onCancelSearch = searchVm::cancelActiveSearch,
                         onSave = searchVm.savedSearch::saveEditor,
                         onName = searchVm.savedSearch::editName,
                         onCancelEdit = searchVm.savedSearch::cancelEditor,
+                        onSaveCurrent = searchVm.savedSearch::showCreateDialog,
+                        onRunSaved = searchVm::runSavedSearch,
+                        onOpenSavedResults = searchVm.savedSearch::openResults,
+                        onEditSaved = searchVm.savedSearch::openEditor,
+                        onRenameSaved = { searchVm.savedSearch.showDialog(SavedDialogKind.Rename, it) },
+                        onDeleteSaved = { searchVm.savedSearch.showDialog(SavedDialogKind.Delete, it) },
+                        onCheckSaved = searchVm.savedSearch::check,
+                        onAcknowledgeSaved = { searchVm.savedSearch.acknowledge(it.searchId, it.revision, fromResults = false) },
+                        onDialogName = searchVm.savedSearch::dialogName,
+                        onConfirmDialog = searchVm.savedSearch::confirmDialog,
+                        onDismissDialog = searchVm.savedSearch::dismissDialog,
                         onProfile = profileVm::openSearchResultProfile,
                         modifier = modifier,
                     )

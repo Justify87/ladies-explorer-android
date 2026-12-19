@@ -236,20 +236,13 @@ class CoreStore(context: Context) {
         recorded("setPersonPreference") { engine.setPreference(personId, preference) }
     }
 
-    suspend fun loadDefaultSearch(): SavedSearchDefinition? = withContext(Dispatchers.IO) {
-        recorded("loadDefaultSearch") { engine.loadDefaultSearch() }
+    suspend fun loadLastSearch(): SavedSearchDefinition? = withContext(Dispatchers.IO) {
+        recorded("loadLastSearch") { engine.loadLastSearch() }
     }
 
-    suspend fun saveDefaultSearch(query: SearchRequest, local: LocalVisibility): SavedSearchDefinition =
+    suspend fun saveLastSearch(query: SearchRequest, local: LocalVisibility): SavedSearchDefinition =
         withContext(Dispatchers.IO) {
-            recorded("saveDefaultSearch") { engine.saveDefaultSearch(query, local) }
-        }
-
-    suspend fun preview(query: SearchRequest, control: RequestControl): SearchPreview =
-        withContext(Dispatchers.IO) {
-            recorded("preview city=${query.city} radius=${query.radiusKm}") {
-                engine.previewSource(query, control)
-            }
+            recorded("saveLastSearch") { engine.saveLastSearch(query, local) }
         }
 
     suspend fun search(query: SearchRequest, local: LocalVisibility, control: RequestControl): SearchResponse = withContext(Dispatchers.IO) {
@@ -289,9 +282,6 @@ class CoreStore(context: Context) {
     suspend fun hasCachedProfile(listingId: Long): Boolean = withContext(Dispatchers.IO) {
         engine.hasCachedProfile(listingId)
     }
-
-    suspend fun frequentFilters(): List<FrequentFilter> =
-        withContext(Dispatchers.IO) { engine.frequentFilters() }
 
     suspend fun sourceFilterCatalog(): SourceFilterCatalog = withContext(Dispatchers.IO) {
         engine.sourceFilterCatalog()
