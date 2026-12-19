@@ -216,7 +216,7 @@ android {
         ndk { abiFilters.addAll(rustAbis) }
     }
 
-    // Release signing comes from the release workflow's environment only; without it the release APK stays unsigned.
+    // Release signing comes from the release workflow's environment only; without it the release APK is signed with the debug key, since unsigned APKs cannot be installed.
     val releaseKeystore = providers.environmentVariable("LADIES_KEYSTORE_FILE").orNull
     signingConfigs {
         if (releaseKeystore != null) {
@@ -232,7 +232,7 @@ android {
     buildTypes {
         debug { applicationIdSuffix = ".debug" }
         release {
-            if (releaseKeystore != null) signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.getByName(if (releaseKeystore != null) "release" else "debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
