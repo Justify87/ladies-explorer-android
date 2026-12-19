@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * Entdecken- und Suchzustand, app-weit geteilt, damit Suche, Karte und Entdecken
- * denselben Stand lesen. Jede neue `MainViewModel` setzt ihn zurück.
+ * denselben Stand lesen. Jedes neue `DiscoverViewModel` setzt ihn zurück.
  */
 class DiscoveryRepository(private val core: CoreStore) {
     val discover = MutableStateFlow(initialDiscover())
