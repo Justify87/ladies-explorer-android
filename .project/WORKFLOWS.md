@@ -22,6 +22,7 @@ Einzige maßgebliche Quelle für PR-Lebenszyklus, CI-Iteration und Merge-Gate. I
 ## 2. Schmale CI-Iteration (`.github/workflows/android.yml`)
 
 - Jobs: `CI scope`, `Core and contracts`, `Android integration` und das stets ausgewertete Gate `build` (bei PR-Läufen `PR build`).
+- `Emulator smoke` läuft nur nightly (`schedule`) und bei `workflow_dispatch` mit `emulator_smoke=true`; er ist kein Gate, `build` läuft bei `schedule` nicht. Er startet einen x86_64-Emulator mit KVM und führt `AppShellDeviceTest` aus.
 - PR-Läufe starten nur bei `opened`, `reopened` und `ready_for_review`; Drafts überspringen Scope, Core und Android, das Gate schlägt für Drafts bewusst fehl. Neuere PR-Läufe brechen ältere ab, manuelle Läufe nicht.
 - Fehler nie mit vollen Läufen iterieren. Stattdessen `workflow_dispatch` auf dem Branch mit schmalen Inputs:
   - `scope`: `all` (Standard), `core` (Core and contracts) oder `android` (Android integration).
@@ -30,6 +31,7 @@ Einzige maßgebliche Quelle für PR-Lebenszyklus, CI-Iteration und Merge-Gate. I
 - Klassifizierung: `docs` bei vollständig verifiziertem reinem Diff regulärer `.md`-Dateien im Root, unter `docs/`, `.project/`, `.agents/` (beliebig tief) oder direkt unter `tools/`; Core und Android werden dann übersprungen. Alles andere, gemischte Diffs, Typ-/Moduswechsel und manuelle Starts sind `full`. Keine Pfadfilter oder Skip-Commit-Nachrichten.
 - **Kompaktes Polling:** kein ungefiltertes `gh run watch` im Kontext. Status per `gh api repos/{owner}/{repo}/actions/runs/{id}/jobs` auf Namen und `conclusion` reduzieren; nur Logs fehlgeschlagener Steps lesen, auf den Fehlerausschnitt (~80 Zeilen) begrenzt.
 - Artefakte: `ladies-explorer-android-arm64-debug` nur bei `workflow_dispatch` mit Android-Job (7 Tage); `android-ci-reports` mit Gradle-Profilen, JVM-/Lint-Berichten und Diagnose (7 Tage). PR-Läufe prüfen die APK, speichern sie nicht. **Nur APKs mit grünem Gate sind CI-validiert.**
+- Screenshots: Roborazzi-JVM-Tests schreiben bei jedem PR-Lauf PNGs nach `app/build/outputs/roborazzi/` (Artefakt `android-ci-reports`). Emulator-Smoke: Artefakt `emulator-smoke` mit Screenshot und Testbericht (7 Tage).
 
 ## 3. Merge-Gate
 

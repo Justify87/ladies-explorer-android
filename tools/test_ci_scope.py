@@ -444,10 +444,11 @@ class WorkflowGateTest(unittest.TestCase):
         self.assertNotIn("push:", trigger)
         ready = "${{ github.event_name != 'pull_request' || (toJSON(github.event.pull_request.draft) == 'false' && github.event.action != 'converted_to_draft') }}"
         scope = self.workflow.split("  scope:\n", 1)[1].split("  core:\n", 1)[0]
-        self.assertIn("    if: " + ready, scope)
+        # Nightly runs execute only the emulator job; the PR scope and gate never see schedule events.
+        self.assertIn("    if: ${{ github.event_name != 'schedule' && (" + ready[3:-3].strip() + ") }}", scope)
         self.assertIn("PR_READY: " + ready, self.step("Evaluate required CI gate"))
         gate = self.workflow.split("  build:\n", 1)[1]
-        self.assertIn("    if: ${{ always() }}", gate)
+        self.assertIn("    if: ${{ always() && github.event_name != 'schedule' }}", gate)
         self.assertIn("    needs: [scope, core, android]", gate)
         self.assertIn("name: ${{ github.event_name == 'pull_request' && 'PR build' || 'build' }}", gate)
         self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", self.workflow)
@@ -598,7 +599,8 @@ done
         self.assertIn("if-no-files-found: error", upload)
         self.assertNotIn("continue-on-error:", upload)
         self.assertEqual(1, self.workflow.count("name: ladies-explorer-android-arm64-debug"))
-        self.assertEqual(2, self.workflow.count("uses: actions/upload-artifact@"))
+        # Android reports, the arm64 APK and the emulator smoke report/screenshot.
+        self.assertEqual(3, self.workflow.count("uses: actions/upload-artifact@"))
         for step_name, flag in zip(names[3:5], ("native_qualification", "performance_measurement")):
             step = self.step(step_name)
             self.assertIn(f"id: {flag}", step)
