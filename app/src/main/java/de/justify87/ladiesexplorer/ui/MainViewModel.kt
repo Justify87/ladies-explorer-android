@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import de.justify87.ladiesexplorer.core.*
 import de.justify87.ladiesexplorer.LadiesApplication
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -210,12 +211,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var savedStatusControl: RequestControl? = null
     private var savedStatusAttemptId = 0L
 
-    private val searchOwner = DrainingOperation<RequestControl>()
-    private val homeOwner = DrainingOperation<Unit>()
+    // A search or home run occupies its slot until its job is cleared in `finally`, so a cancelled native call still finishes first.
+    private var searchRun: Job? = null
+    private var searchControl: RequestControl? = null
+    private var searchTicket = 0L
+    private var homeRun: Job? = null
     private var homeRefreshPending = false
     private var previewControl: RequestControl? = null
     private var previewJob: Job? = null
-    private val previewGeneration = RequestGeneration()
+    private var filterJob: Job? = null
     private val previewOwner = SearchPreviewOwner()
     private var discoveryEpoch = 0L
     private var swipeVisible = false
@@ -345,7 +349,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     private var localWindow = 0
     private val savedWindows = SavedWindowMemory()
-    private val filterGeneration = RequestGeneration()
     private val swipeSession = SwipeSession().apply { replayLikes = core.replayLikes() }
 
     internal val savedSearch = SavedSearchController(
@@ -413,11 +416,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun invalidateActiveSearch() {
-        searchOwner.cancel { it.cancel() }
+        val run = searchRun ?: return
+        if (run.isCancelled) return
+        searchControl?.cancel()
+        run.cancel()
     }
 
+    private fun searchAccepted(): Boolean = searchRun?.isCancelled == false
+
     internal fun cancelActiveSearch(action: SearchCancelAction) {
-        if (!searchOwner.occupied ||
+        if (searchRun == null ||
             !searchCancelMatches(_discoverState.value, _searchUiState.value, savedSearch.state.value, swipeVisible, action)) return
         invalidateActiveSearch()
         _searchUiState.update { it.copy(searchCancelling = true) }
@@ -445,7 +453,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun cancelPreview() {
-        previewGeneration.invalidate()
         previewControl?.cancel()
         previewControl = null
         previewJob?.cancel()
@@ -478,13 +485,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _searchUiState.update { it.copy(preview = null, previewError = null, previewTarget = input,
             previewEditorSession = target?.editorSession) }
         if (lease == null || input == null || input.city.isBlank()) return
-        val epoch = previewGeneration.value
-        fun current() = previewGeneration.isCurrent(epoch) && previewOwner.accepts(lease) &&
-            searchPreviewTarget(_searchUiState.value, savedSearch.state.value) == lease.target
         val control = RequestControl()
         previewControl = control
         _searchUiState.update { it.copy(previewLoading = true) }
         previewJob = viewModelScope.launch {
+            fun current() = isActive && previewOwner.accepts(lease) &&
+                searchPreviewTarget(_searchUiState.value, savedSearch.state.value) == lease.target
             try {
                 delay(350)
                 if (!current()) return@launch
@@ -497,7 +503,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(previewLoading = false, previewError = failure.message ?: "Vorschau nicht verfügbar")
                 }
             } finally {
-                if (previewGeneration.isCurrent(epoch)) {
+                if (isActive) {
                     previewControl = null
                     previewJob = null
                     _searchUiState.update { it.copy(previewLoading = false) }
@@ -588,31 +594,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun refreshFilterCatalog() {
-        filterGeneration.invalidate()
-        val ticket = filterGeneration.value
-        viewModelScope.launch {
-            refreshSearchFilters(_searchUiState, { filterGeneration.isCurrent(ticket) },
-                core::sourceFilterCatalog, core::frequentFilters)
+        filterJob?.cancel()
+        filterJob = viewModelScope.launch {
+            refreshSearchFilters(_searchUiState, { isActive }, core::sourceFilterCatalog, core::frequentFilters)
         }
     }
 
     private fun startSearch(request: SearchRequest, local: LocalVisibility) {
-        if (hasProfileEditor || searchOwner.occupied || !_searchUiState.value.defaultReady || _searchUiState.value.defaultSaving || _searchUiState.value.loading || savedSearch.state.value.busy || _uiState.value.loading || _discoverState.value.busy) return
+        if (hasProfileEditor || searchRun != null ||!_searchUiState.value.defaultReady || _searchUiState.value.defaultSaving || _searchUiState.value.loading || savedSearch.state.value.busy || _uiState.value.loading || _discoverState.value.busy) return
         invalidateSwipeActions(invalidateProfiles = true)
         // Revoke rendered actions even if this source run fails or is cancelled.
         _discoverState.update { it.copy(actionGeneration = it.actionGeneration + 1) }
         cancelPreview()
         val control = RequestControl()
-        val ticket = checkNotNull(searchOwner.start(control))
+        val ticket = ++searchTicket
+        searchControl = control
         profileOperations.invalidateProfileRequest()
         _searchUiState.update { it.beginRun(ticket) }
-        viewModelScope.launch {
+        val run = viewModelScope.launch(start = CoroutineStart.LAZY) {
             var acceptedRun = false
             try {
                 val result = core.search(request, local, control)
-                if (!searchOwner.accepts(ticket)) return@launch
+                if (!searchAccepted()) return@launch
                 val cards = core.activeSearchCards(result.searchRunId, _discoverState.value.globalVisibility.effective(result.local))
-                if (!searchOwner.accepts(ticket)) return@launch
+                if (!searchAccepted()) return@launch
                 swipeSession.reset()
                 discoveryEpoch++
                 _discoverState.update {
@@ -625,25 +630,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 refreshMap()
                 acceptedRun = true
             } catch (cancellation: CancellationException) {
-                if (searchOwner.accepts(ticket)) _searchUiState.update { it.endRun() }
+                if (searchAccepted()) _searchUiState.update { it.endRun() }
                 throw cancellation
             } catch (failure: Exception) {
-                if (searchOwner.accepts(ticket)) {
+                if (searchAccepted()) {
                     _searchUiState.update {
                         it.endRun(failure.message ?: "Online-Suche fehlgeschlagen")
                     }
                 }
             } finally {
-                // Reconcile after native drain before admitting another search.
-                if (searchOwner.finish(ticket)) {
-                    _searchUiState.update { it.copy(loading = false, searchCancelling = false) }
-                    savedSearch.refresh()
-                    // Preserve source policy for an accepted replacement run.
-                    refreshAfterSourceSearch(invalidateProfileWindow = !acceptedRun)
-                    if (acceptedRun) clearPreview() else schedulePreview()
-                }
+                // Free the slot only after the native call has returned, then reconcile.
+                searchRun = null
+                searchControl = null
+                _searchUiState.update { it.copy(loading = false, searchCancelling = false) }
+                savedSearch.refresh()
+                // Preserve source policy for an accepted replacement run.
+                refreshAfterSourceSearch(invalidateProfileWindow = !acceptedRun)
+                if (acceptedRun) clearPreview() else schedulePreview()
             }
         }
+        searchRun = run
+        run.start()
     }
 
     private fun mapMembership(): MapMembership? =
@@ -1318,13 +1325,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal fun retryProfileProjection(action: DetailRetryAction) = profileOperations.retryProfileProjection(action)
 
     fun refresh() {
-        if (homeOwner.occupied) {
+        if (homeRun != null) {
             homeRefreshPending = true
             return
         }
-        val ticket = checkNotNull(homeOwner.start(Unit))
         _uiState.update { it.copy(loading=true,error=null) }
-        viewModelScope.launch {
+        val run = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
                 val status = core.status()
                 val diagnostic = core.diagnosticStatus()
@@ -1347,15 +1353,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (failure: Exception) {
                 _uiState.update { it.copy(error=failure.message ?: "Rust-Datenbank nicht verfügbar") }
             } finally {
-                if (homeOwner.finish(ticket)) {
-                    _uiState.update { it.copy(loading=false) }
-                    if (homeRefreshPending) {
-                        homeRefreshPending = false
-                        refresh()
-                    }
+                homeRun = null
+                _uiState.update { it.copy(loading=false) }
+                if (homeRefreshPending) {
+                    homeRefreshPending = false
+                    refresh()
                 }
             }
         }
+        homeRun = run
+        run.start()
     }
 
     fun setDebugLoggingEnabled(enabled: Boolean) {

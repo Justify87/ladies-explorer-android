@@ -333,33 +333,6 @@ internal fun searchCountLabel(
     else "Quellzahl unbekannt"
 }
 
-/** Main-thread only; cancellation revokes delivery, not native ownership before drain. */
-internal class DrainingOperation<T> {
-    private var next = 0L
-    private var active: Pair<Long, T>? = null
-    private var cancelled = false
-    val occupied get() = active != null
-    fun start(control: T): Long? {
-        if (occupied) return null
-        val ticket = ++next
-        active = ticket to control
-        cancelled = false
-        return ticket
-    }
-    fun accepts(ticket: Long) = active?.first == ticket && !cancelled
-    fun cancel(signal: (T) -> Unit) {
-        val owner = active ?: return
-        if (!cancelled) {
-            cancelled = true
-            signal(owner.second)
-        }
-    }
-    fun finish(ticket: Long): Boolean {
-        if (active?.first != ticket) return false
-        active = null
-        return true
-    }
-}
 
 internal data class DetailRetryAction(
     val session: Long,

@@ -327,34 +327,23 @@ class SearchRunStateTest {
         assertFalse(searchCancelMatches(map, search.copy(searchCancelling = true), saved, false, mapAction))
     }
 
-    @Test fun searchCancelCannotSignalReplacementOwnerAfterFailureOrDrain() {
-        val owner = DrainingOperation<String>()
+    @Test fun searchCancelCannotSignalReplacementRunAfterFailure() {
         val saved = SavedSearchUiState()
         val previous = SearchUiState().acceptRun(response(1), listOf(card(1)))
-        val first = owner.start("first")!!
+        val first = 1L
         val discovery = DiscoverUiState(actionSurface = ProfileActionSurface.SEARCH, actionGeneration = 7)
         val oldAction = SearchCancelAction(ProfileActionSurface.SEARCH, 7, first)
         assertTrue(searchCancelMatches(discovery, previous.beginRun(first), saved, false, oldAction))
-        assertTrue(owner.finish(first))
-        val replacement = owner.start("replacement")!!
+        val replacement = 2L
         val current = discovery.copy(actionGeneration = 8)
         for (state in listOf(previous.beginRun().endRun(), previous.beginRun().endRun("offline"))) {
             val loading = state.beginRun(replacement)
             assertFalse(searchCancelMatches(current, loading, saved, false, oldAction))
             // A new surface snapshot paired with the old search snapshot must not authorize the replacement.
             assertFalse(searchCancelMatches(current, loading, saved, false, oldAction.copy(generation = 8)))
-            assertTrue(owner.accepts(replacement))
             assertTrue(searchCancelMatches(current, loading, saved, false, oldAction.copy(generation = 8, attemptId = replacement)))
             assertEquals(previous.response, loading.response)
         }
-        var signals = 0
-        owner.cancel { signals++ }
-        owner.cancel { signals++ }
-        assertEquals(1, signals)
-        assertTrue(owner.occupied)
-        assertFalse(owner.accepts(replacement))
-        assertEquals(null, owner.start("too early"))
-        assertTrue(owner.finish(replacement))
     }
 
     @Test fun partialRunReplacesPreviousResultsWithoutInventingRadiusVerification() {
@@ -584,22 +573,4 @@ class SearchRunStateTest {
         assertTrue(search.isCurrent(search.value))
     }
 
-    @Test fun cancelledNativeOwnerCannotBeReplacedUntilDrain() {
-        val owner = DrainingOperation<String>()
-        val first = owner.start("source")!!
-        var signalled = 0
-        owner.cancel { signalled++ }
-        owner.cancel { signalled++ }
-        assertEquals(1, signalled)
-        assertTrue(owner.occupied)
-        assertFalse(owner.accepts(first))
-        assertEquals(null, owner.start("replacement search"))
-        assertTrue(owner.finish(first))
-        val second = owner.start("replacement search")!!
-        assertFalse(owner.finish(first))
-        assertFalse(owner.accepts(first))
-        assertTrue(owner.accepts(second))
-        assertTrue(owner.finish(second))
-        assertFalse(owner.occupied)
-    }
 }
