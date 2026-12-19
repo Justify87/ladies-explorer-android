@@ -110,6 +110,8 @@ Acht künstliche Personen, neun Inserate, 18 Snapshots, Präferenz-/Favorit-Komb
 | [ROADMAP.md](.project/ROADMAP.md) | Einziges Register offener Aufgaben |
 | [DESIGN.md](DESIGN.md) | Übergreifender UI-/UX- und Designvertrag |
 | [PRODUCT.md](.project/PRODUCT.md) | Produkt, Features, fachliches Soll und Grenzen |
+| [WORKFLOWS.md](.project/WORKFLOWS.md) | PR-Lebenszyklus, CI-Iteration und Merge-Gate |
+| [DECISIONS.md](.project/DECISIONS.md) | Festgelegte Architektur- und Produktentscheidungen |
 | [AGENTS.md](AGENTS.md) | Ausführungs-Harness für Agenten |
 
 Bei fachlichen Änderungen die zuständige Dokumentation im selben PR aktualisieren. Historische Meilensteinberichte sind über Git verfügbar. Keine zusätzlichen parallelen Spezifikationen.
