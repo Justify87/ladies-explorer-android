@@ -51,7 +51,7 @@ Fachlicher Soll-Vertrag der eigenständigen lokalen Android-App: Produktziel, Fu
 
 - Swipe, Grid und Karte sind drei Ansichten **derselben ausgeführten Ergebnismenge** mit gemeinsamen Filtern, Listing-/Personenidentitäten, Präferenzen und Favoriten. Den neutralen, sichtbar lokalen Startbestand nicht mit einem aktiven Lauf vermischen; auch er besitzt eine gemeinsame Mitgliedschaft unabhängig vom Swipe-Fortschritt.
 - Eindeutige Inserate und stabile Reihenfolge; Moduswechsel startet keine neue Suche und erhält die gültige Position.
-- Like/Dislike und Favorit sind unabhängig. Der Swipe-Hero bietet die unabhängige Favoritenaktion, die Präferenz über Rail oder Geste; erst die bestätigte Entscheidung erlaubt Weitergehen. Sichtbare Anordnung und Medienpräsentation bestimmt [DESIGN](../DESIGN.md#profile-und-medien).
+- Like/Dislike und Favorit sind unabhängig. Der Swipe-Hero bietet die unabhängige Favoritenaktion, die Präferenz über Rail oder Geste; erst die bestätigte Entscheidung erlaubt Weitergehen. Sichtbare Anordnung und Medienpräsentation bestimmt [DESIGN](../DESIGN.md#5-profile-und-medien).
 - Später bleibt sessionlokal.
 - Undo stellt den vorherigen **vollständigen** Präferenzzustand und den gültigen Deckschritt wieder her; Präsentationswiederherstellung siehe [DESIGN](../DESIGN.md#gesten-und-präsentation).
 - Reset/Replay starten Traversierung neu, ohne persistierte Entscheidungen zu löschen.
@@ -65,7 +65,7 @@ Fachlicher Soll-Vertrag der eigenständigen lokalen Android-App: Produktziel, Fu
 - Alle tatsächlich vorhandenen Informationen bleiben erreichbar; fehlende optionale Angaben nicht erfinden oder als leere Erklärung wiederholen. Quellgruppen und ihre Werte bleiben zusammen.
 - Der gemeinsame Profilabschnitt zur Filterübereinstimmung verwendet ausschließlich den beim Öffnen gültigen ausgeführten Run oder den zugehörigen gültigen gespeicherten Ergebnisbestand, niemals den Entwurf oder einen zufällig anderen Run. Ohne gültige Mitgliedschaft und Owner-/Snapshot-Zuordnung keine Match-Anzeige. Belegte passende, nicht passende und unbekannte Werte bleiben unterscheidbar; Alternativen derselben Filtergruppe bilden ein Kriterium, unbekannte Evidenz zählt nicht als Treffer. Eingeschränkte Alters-/Größenbereiche und wirksame lokale Sichtbarkeitsregeln zählen wie die ausgewählten Quellfilter. Der Suchumkreis ist keine belegte Einzelentfernung; ohne solche Evidenz bleibt die Entfernung unbekannt. Kein künstlicher Score.
 - Galerie in Quellreihenfolge. Lokale archivierte Medien zuerst, dann Remote-Fallback; bei Fehler Platzhalter.
-- Reine Anzeige verändert weder Archiv noch Datenbestand. Eingebettete Videos und Darstellungsmodi nach [DESIGN](../DESIGN.md#profile-und-medien).
+- Reine Anzeige verändert weder Archiv noch Datenbestand. Eingebettete Videos und Darstellungsmodi nach [DESIGN](../DESIGN.md#5-profile-und-medien).
 - Verknüpfte Anzeigen verwenden externe Original-URLs. Telefon und WhatsApp sind unmittelbar nach der Galerie nur bei gültiger, dem sichtbaren Profil zugeordneter Telefonnummer zugänglich. Telefon, WhatsApp und Originalprofil nur durch ausdrückliche Nutzerhandlung; keine automatischen Aktionen.
 - Der Detailort stammt aus Stadt und gegebenenfalls PLZ des aktiven Listing-Snapshots. Versteckte Orts-Rohwerte bleiben technische Evidenz, keine zusätzliche sichtbare Ortsangabe. Fehlende Angaben nicht durch andere Personen, Inserate oder unbelegte Ortswerte ersetzen.
 - Neu/bekannt, Video und Aktivität nur anhand von Evidenz. Vergleich ausdrücklich auslösen; keine künstlichen Scores oder Datenfelder für Mockups.

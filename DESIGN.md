@@ -1,15 +1,16 @@
 # UI- und Designvertrag
 
-Maßgebliches gestalterisches und interaktives Soll der nativen Android-App. Fachliche Funktionen und Grenzen: [PRODUCT](.project/PRODUCT.md); technische Architektur und Lebenszyklus: [ARCHITECTURE](.project/ARCHITECTURE.md); Aufgaben, Status und Abnahme: [ROADMAP](.project/ROADMAP.md). Agentenablauf: [AGENTS](AGENTS.md).
+Gestalterisches und interaktives Soll der nativen Android-App.
 
-## Zuständigkeit und Pflege
+**Index:** §1 Regelarten und Grenzen | §2 Visuelle Identität | §3 Komponenten und Interaktion | §4 Navigation und Bildschirmmuster | §5 Profile und Medien | §6 Visuelle Referenz | §7 Prüfung und Gestaltungsspielraum
+
+## §1 Regelarten und Grenzen
 
 **Verbindlich:**
-- Dieser Vertrag bestimmt das sichtbare UI-/UX-Soll. `PRODUCT.md` entscheidet über Fachsemantik und erlaubte Funktionen; `ARCHITECTURE.md` über Datenhoheit, Operationen und Integrität. Bestätigte Nutzerentscheidungen haben Vorrang. Ein Screenshot oder Demo-Klick ändert keine dieser Grenzen.
 - **Verbindliche Regeln** beschreiben erwartbares Verhalten und Zugänglichkeit. **Richtwerte** steuern die Gestaltung, soweit native Messung, Font Scale und Insets es erlauben. Betroffene Screens und gemeinsame Komponenten bei jeder UI-Änderung gegen das aktuelle Soll prüfen.
-- Funktionen, Datenbedeutungen, Owner-/Cancel-/Lifecycle-Verträge und sicherheitsrelevante Grenzen nicht aus visuellen Vereinfachungen ableiten oder abschwächen. Änderungen am Soll nach [AGENTS](AGENTS.md#architektur--und-designvertrag) gemeinsam mit den betroffenen Verträgen prüfen; offene Aufgaben ausschließlich in `ROADMAP.md` pflegen; Historie in Git und PRs.
+- Funktionen, Datenbedeutungen, Owner-/Cancel-/Lifecycle-Verträge und sicherheitsrelevante Grenzen nicht aus visuellen Vereinfachungen ableiten oder abschwächen. Ein Screenshot oder Demo-Klick ändert keine dieser Grenzen.
 
-## Visuelle Identität
+## §2 Visuelle Identität
 
 **Verbindlich:**
 - Ruhige, flache, bildorientierte und kompakte Oberfläche mit progressiv zugänglichen Informationen; neutrale Flächen in beiden Themes und Orange als primärer Interaktionsakzent. Im Hero-Zustand haben Medien Vorrang vor dauerhaft sichtbarem UI. Containerflächen nur zur funktionalen Gruppierung einsetzen; keine dekorativen Rahmen, gestapelten Pillen oder unnötig starken Flächenkontraste und konkurrierenden Akzente; notwendiger Kontrast und Warnungen haben Vorrang.
@@ -34,7 +35,7 @@ Maßgebliches gestalterisches und interaktives Soll der nativen Android-App. Fac
 
 Benannte Typografierollen mit passenden Zeilenhöhen verwenden; native `sp`-Metriken und lange Beschriftungen berücksichtigen. Alle gemeinsamen Komponenten nutzen diese Rollen statt eigener Spacing- oder Shape-Skalen. Gemeinsamer horizontaler Außenabstand als Richtwert 16 dp ab 600 dp Fensterbreite, sonst 12 dp; bei sehr schmalen Fenstern haben nicht überlappende Touchziele Vorrang; bewusst abweichende Vollflächen (z. B. Karte) sind zulässig.
 
-## Komponenten und Interaktion
+## §3 Komponenten und Interaktion
 
 **Verbindlich:**
 - Gemeinsame, fachlich benannte Komponenten für `AppShell`, `AppHeader`, `RootNavigation`, `ViewModeSwitch`, `ContextStrip`, `ProfileCard`, `ProfileHero`, `DecisionRail`, `FilterSection`, `SettingsGroup`, Profilsektionen und Rückmeldezustände verwenden; vorhandene Compose-Strukturen bevorzugen. Gleiche Komponenten haben über alle Screens gleiche Insets, Radien, Farben, Icons und Fokus-/Aktiv-/Deaktiviertzustände.
@@ -45,7 +46,7 @@ Benannte Typografierollen mit passenden Zeilenhöhen verwenden; native `sp`-Metr
 - Loading, Empty, Unknown, Fehler mit Retry und Partial erkennbar unterscheiden. Keine Nulltreffer aus unbekannten Vorschauen ableiten. Zustands- und Fehlermeldungen bleiben bei betroffenen Aktionen erreichbar, nicht nur hinter einem Menü.
 - Keine künstlichen Systemleisten, Entwicklungsmenüs, Dummy-Funktionen oder erfundenen Profilangaben in der nativen Oberfläche. Kontakte und externe Profilaufrufe nur ausdrücklich durch Nutzeraktion. Animationen funktional, unterbrechbar und bei reduzierter Bewegung abgeschwächt.
 
-## Navigation und Bildschirmmuster
+## §4 Navigation und Bildschirmmuster
 
 ### Root-Navigation und Entdecken
 
@@ -85,7 +86,7 @@ Benannte Typografierollen mit passenden Zeilenhöhen verwenden; native `sp`-Metr
 - **Verbindlich (Einstellungen):** Kompakte Einstellungsübersicht mit navigierbaren Untermenüs Suche, Entdecken und Diagnose und Fehlerbehebung. Unter Suche zwei unabhängige Schalter für globale Like-/Dislike-Ausblendungen, unter Entdecken Replay-Likes; lokale Suchfilter bleiben als suchbezogene Regeln erkennbar. Unter Diagnose und Fehlerbehebung echten lokalen DB-/Core-Status, INFO/DEBUG-Diagnose, bewussten HTTP-Capture-Modus und TXT/HAR-Aktionen abbilden. Gemeinsamer Header mit Back zur Übersicht; Android-Back gleichwertig, Untermenü bei Wiederherstellung erhalten. Capture Aus bleibt nach Neustart Standard, keine automatische Weitergabe oder fingierte Statusbestätigung. Fachsemantik und Aufzeichnung gemäß [PRODUCT](.project/PRODUCT.md#9-einstellungen-und-lokale-diagnose), Maskierung gemäß [ARCHITECTURE](.project/ARCHITECTURE.md#8-diagnoseinfrastruktur).
 - **Richtwert:** Karte füllt den verfügbaren Bereich zwischen Modusumschalter und Root-Navigation ohne äußeren Kartencontainer; Auswahl, Fehler und lokale Profilauswahl als kompakte Overlay-Bedienelemente am unteren Kartenrand direkt oberhalb des gemessenen Platzbedarfs beider Attributionen mit kleinem Abstand. Einstellungen in wenigen funktionsbezogenen Gruppen, nicht als Sammlung gleichwertiger großer Karten.
 
-## Profile und Medien
+## §5 Profile und Medien
 
 **Verbindlich – Priorität:** (1) richtige Identität und fachlich gültige Entscheidung ohne Datenverlust; (2) eindeutige Gesten- und Scrollzuordnung; (3) im Hero-Zustand große Medien, im Lesezustand unmittelbar erfassbare, kompakte und vollständige Sachinformationen; (4) Dekoration. Swipe und Standalone verwenden denselben Profilinhalt mit getrennten Navigations- und Operationskontexten. Alle tatsächlich vorhandenen Felder bleiben zugänglich; fehlendes Alter/Status/Preise niemals schätzen.
 
@@ -159,11 +160,11 @@ Benannte Typografierollen mit passenden Zeilenhöhen verwenden; native `sp`-Metr
 - Buttons und Geste verwenden dieselben fachlichen Entscheidungsoperationen. `Später` ist sessionlokal, `Favorit` von Like/Dislike unabhängig. Undo stellt den letzten **noch gültigen vollständigen** Präferenz-/Deckzustand und nach Möglichkeit Foto-, Scroll- und Abschnittsposition wieder her; bei ungültiger Referenz kontrollierter Hero-Fallback. Reset/Replay starten Traversierung neu, löschen keine Präferenzen. Standalone-Präferenz, Rücksetzung auf Neutral und Favoritenwechsel erzeugen keine Deck-Visits.
 - Back, Moduswechsel und Rotation erhalten gültige Kontext-/Medienposition; neue Suche oder eindeutig neuer Owner startet am Hero. Bei kleinem Fenster/hoher Font Scale bleiben Rail-Aktionen bei Bedarf inline im Scrollfluss erreichbar. Profil- und Deckaktionen bleiben gemäß [Compact Profile](#informationshierarchie--compact-profile) erreichbar und semantisch getrennt; kein Sammelmenü.
 
-## Visuelle Referenz
+## §6 Visuelle Referenz
 
 Die [offline nutzbare Designreferenz](design-referenz/README.md) ist eine unverbindliche Illustration mit synthetischen Daten, kein aktuelles Soll. Abweichende oder fehlende Darstellungen begründen keine Änderung des nativen Design- oder Produktvertrags. Die Referenz nur auf ausdrückliche Nutzeranweisung ändern; keine vollständige Synchronisierung erforderlich.
 
-## Prüfung und Gestaltungsspielraum
+## §7 Prüfung und Gestaltungsspielraum
 
 **Verbindlich:** Änderungen an sichtbaren Flows mit ihren tatsächlichen Zuständen und Fachverträgen prüfen, nicht nur mit statischen Mockups. Bestehende Rust-/UniFFI-/ViewModel-Grenzen und vorhandene Tests verwenden; keine neue dauerhafte Browser-Testinfrastruktur für die Android-App einführen.
 
@@ -177,4 +178,4 @@ Die [offline nutzbare Designreferenz](design-referenz/README.md) ist eine unverb
 
 **Richtwerte und Freiraum:** Bildausschnitt innerhalb des Flächenvertrags, sekundäre Abstände, native Material-Details und adaptive Mehrspaltigkeit dürfen anhand von Geräte- und Accessibility-Messungen angepasst werden. Fach- und Architekturgrenzen bleiben unverändert.
 
-Prüf- und Abschlussbelege gehören zum jeweiligen PR gemäß [WORKFLOWS](.project/WORKFLOWS.md#1-pr--und-branch-lebenszyklus). Tatsächliche Geräteausführung nur bei Nachweis behaupten.
+Tatsächliche Geräteausführung nur bei Nachweis behaupten.
