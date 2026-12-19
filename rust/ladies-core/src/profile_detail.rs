@@ -1008,8 +1008,7 @@ mod tests {
         let listing = core
             .add_listing(person, None, "LADIES".into(), "1".into(), None)
             .unwrap();
-        core.set_preference(person, Preference::Like).unwrap();
-        core.set_favorite(person, true).unwrap();
+        core.set_preference(person, Preference::Favorite).unwrap();
         save_note(&core, listing, person, Some("First".into())).unwrap();
         assert!(matches!(
             save_note(&core, listing, other, Some("Wrong".into())),
@@ -1026,7 +1025,6 @@ mod tests {
         save_note(&core, listing, person, Some(" ".into())).unwrap();
         assert!(person_note(&core, listing, person).unwrap().is_none());
         let state = core.get_person(person).unwrap().unwrap();
-        assert!(state.favorite);
-        assert_eq!(state.preference, Preference::Like);
+        assert_eq!(state.preference, Preference::Favorite);
     }
 }

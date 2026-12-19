@@ -200,7 +200,7 @@ pub(super) fn saved_status_targets(core: &LadiesCore) -> Result<Vec<i64>, CoreEr
     let mut stmt = db.prepare(
         "SELECT l.listing_id FROM listings l
          JOIN person_user_state u ON u.person_id=l.person_id
-         WHERE l.source='LADIES' AND (u.favorite=1 OR u.preference!='NONE')
+         WHERE l.source='LADIES' AND u.preference!='NONE'
          ORDER BY l.last_seen_at DESC,l.listing_id DESC",
     )?;
     let rows = stmt.query_map([], |row| row.get(0))?;
@@ -224,7 +224,7 @@ fn listing_target_in(
              FROM listings l JOIN person_user_state u ON u.person_id=l.person_id
              JOIN persons p ON p.person_id=l.person_id
              WHERE l.listing_id=?1 AND l.source='LADIES'
-               AND (?2=0 OR u.favorite=1 OR u.preference!='NONE')",
+               AND (?2=0 OR u.preference!='NONE')",
             params![listing_id, saved_only],
             |r| {
                 Ok((
@@ -741,8 +741,7 @@ mod tests {
         let found = save_cards(&core, vec![card("101", "Fixture"), card("102", "Other")]);
         let listing = found.profiles[0].listing_id;
         let person = found.profiles[0].person_id;
-        core.set_favorite(person, true).unwrap();
-        core.set_preference(person, crate::Preference::Like)
+        core.set_preference(person, crate::Preference::Favorite)
             .unwrap();
         assert_eq!(saved_status_targets(&core).unwrap(), vec![listing]);
         let target = listing_target(&core, listing, true).unwrap();
@@ -807,7 +806,8 @@ mod tests {
                 Some("https://www.ladies.de/sex-anzeigen/huren-hostessen/102".into()),
             )
             .unwrap();
-        core.set_favorite(person, true).unwrap();
+        core.set_preference(person, crate::Preference::Favorite)
+            .unwrap();
         {
             let db = core.connection().unwrap();
             db.execute(
@@ -960,15 +960,13 @@ mod tests {
         assert_ne!(first.profiles[0].person_id, first.profiles[1].person_id);
         assert_eq!(core.status().unwrap().person_count, 2);
         let person_id = first.profiles[0].person_id;
-        core.set_favorite(person_id, true).unwrap();
-        core.set_preference(person_id, crate::Preference::Like)
+        core.set_preference(person_id, crate::Preference::Favorite)
             .unwrap();
         let again = save_cards(&core, vec![card("101", "Anna new")]);
         assert_eq!(again.profiles[0].listing_id, first.profiles[0].listing_id);
         assert_eq!(again.profiles[0].person_id, person_id);
         let person = core.get_person(person_id).unwrap().unwrap();
-        assert!(person.favorite);
-        assert_eq!(person.preference, crate::Preference::Like);
+        assert_eq!(person.preference, crate::Preference::Favorite);
         assert_eq!(person.listing_count, 1);
         assert_eq!(core.status().unwrap().person_count, 2);
         assert_eq!(core.status().unwrap().listing_count, 2);
@@ -1061,8 +1059,7 @@ mod tests {
         }
         drop(db);
         let person = core.get_person(person_id).unwrap().unwrap();
-        assert!(person.favorite);
-        assert_eq!(person.preference, crate::Preference::Like);
+        assert_eq!(person.preference, crate::Preference::Favorite);
     }
 
     #[test]
@@ -1221,7 +1218,8 @@ mod tests {
         let first = found.profiles[0].listing_id;
         let second = found.profiles[1].listing_id;
         let second_person = found.profiles[1].person_id;
-        core.set_favorite(second_person, true).unwrap();
+        core.set_preference(second_person, crate::Preference::Favorite)
+            .unwrap();
         save_profile(
             &core,
             first,
@@ -1267,7 +1265,10 @@ mod tests {
             .unwrap();
         assert_eq!(evidence, (1, found.profiles[0].person_id));
         drop(db);
-        assert!(core.get_person(second_person).unwrap().unwrap().favorite);
+        assert_eq!(
+            core.get_person(second_person).unwrap().unwrap().preference,
+            crate::Preference::Favorite
+        );
     }
 
     #[test]
@@ -1442,8 +1443,8 @@ mod tests {
         let mut source_profile = profile("Source");
         source_profile.phone_display = Some("0170 1234567".into());
         let snapshot = save_profile(&core, listing, &source.profile_url, source_profile).unwrap();
-        core.set_favorite(owner, true).unwrap();
-        core.set_preference(owner, crate::Preference::Like).unwrap();
+        core.set_preference(owner, crate::Preference::Favorite)
+            .unwrap();
         assert!(
             crate::identity::list(&core, listing)
                 .unwrap()
@@ -1508,8 +1509,7 @@ mod tests {
         assert_eq!(projected.person.person_id, new_owner);
         assert_eq!(projected.profile.snapshot_id, snapshot.snapshot_id);
         assert_eq!(projected.media.len(), 1);
-        assert!(projected.person.favorite);
-        assert_eq!(projected.person.preference, crate::Preference::Like);
+        assert_eq!(projected.person.preference, crate::Preference::Favorite);
         assert!(projected.candidates.is_empty());
         assert!(core.has_cached_profile(listing).unwrap());
         let grid = core
@@ -1522,9 +1522,10 @@ mod tests {
             grid.iter().map(|c| c.listing_id).collect::<Vec<_>>(),
             vec![listing, target.listing_id]
         );
-        assert!(grid.iter().all(|c| c.person_id == new_owner
-            && c.favorite
-            && c.preference == crate::Preference::Like));
+        assert!(
+            grid.iter()
+                .all(|c| c.person_id == new_owner && c.preference == crate::Preference::Favorite)
+        );
         let saved = core
             .saved_people_window(
                 crate::SavedPersonKind::Favorite,
@@ -1562,7 +1563,8 @@ mod tests {
         assert!(
             map.profiles
                 .iter()
-                .all(|profile| profile.person_id == new_owner && profile.favorite)
+                .all(|profile| profile.person_id == new_owner
+                    && profile.preference == crate::Preference::Favorite)
         );
         assert_eq!(core.person_detail(new_owner).unwrap().listings.len(), 2);
         assert!(core.acknowledge_saved_search_revision(saved_id).unwrap());

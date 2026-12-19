@@ -29,7 +29,6 @@ pub struct DiscoveryCard {
     pub local_path: Option<String>,
     pub description: Option<String>,
     pub preference: Preference,
-    pub favorite: bool,
     pub has_video: bool,
     pub has_ai_content: bool,
     pub is_premium: bool,
@@ -124,7 +123,6 @@ pub(crate) fn media_from(
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct DiscoveryCursor {
-    pub favorite: bool,
     pub last_seen_at: String,
     pub listing_id: i64,
 }
@@ -166,7 +164,7 @@ const PERSON_CARDS: &str = "
                     ON owner.listing_id=sr.listing_id WHERE owner.person_id=p.person_id AND sr.thumbnail_url<>''
                     ORDER BY julianday(sr.observed_at) DESC,sr.search_result_id DESC LIMIT 1)) AS thumbnail_url,
                asset.local_path AS local_path,
-               s.description,u.preference,u.favorite,
+               s.description,u.preference,
                COALESCE(r.has_video,0) AS has_video,COALESCE(r.has_ai_content,0) AS has_ai_content,
                l.last_seen_at AS last_seen_at,COALESCE(r.is_premium,0) AS is_premium,s.traits_json,
                u.updated_at,p.last_seen_at AS person_last_seen_at,
@@ -204,7 +202,7 @@ fn person_card(core: &LadiesCore, row: &rusqlite::Row<'_>) -> Result<DiscoveryCa
         path.is_file().then(|| path.to_string_lossy().into_owned())
     });
     let preference: String = row.get(7)?;
-    let traits: Option<String> = row.get(13)?;
+    let traits: Option<String> = row.get(12)?;
     Ok(DiscoveryCard {
         listing_id: row.get(0)?,
         person_id: row.get(1)?,
@@ -214,10 +212,9 @@ fn person_card(core: &LadiesCore, row: &rusqlite::Row<'_>) -> Result<DiscoveryCa
         local_path,
         description: row.get(6)?,
         preference: Preference::from_db(&preference)?,
-        favorite: row.get(8)?,
-        has_video: row.get(9)?,
-        has_ai_content: row.get(10)?,
-        is_premium: row.get(12)?,
+        has_video: row.get(8)?,
+        has_ai_content: row.get(9)?,
+        is_premium: row.get(11)?,
         age: known_age(traits.as_deref()),
     })
 }
@@ -237,24 +234,21 @@ pub(crate) fn page(
         "{PERSON_CARDS}
          SELECT * FROM projected
          WHERE listing_id IS NOT NULL AND preference='NONE'
-           AND (?1 IS NULL OR favorite < ?1
-                OR (favorite=?1 AND last_seen_at < ?2)
-                OR (favorite=?1 AND last_seen_at=?2 AND listing_id < ?3))
-         ORDER BY favorite DESC,last_seen_at DESC,listing_id DESC LIMIT ?4"
+           AND (?1 IS NULL OR last_seen_at < ?1
+                OR (last_seen_at=?1 AND listing_id < ?2))
+         ORDER BY last_seen_at DESC,listing_id DESC LIMIT ?3"
     ))?;
-    let cursor_favorite = cursor.as_ref().map(|c| i64::from(c.favorite));
     let cursor_time = cursor.as_ref().map(|c| c.last_seen_at.as_str());
     let cursor_id = cursor.as_ref().map(|c| c.listing_id);
-    let mut rows = query.query(params![cursor_favorite, cursor_time, cursor_id, limit + 1])?;
+    let mut rows = query.query(params![cursor_time, cursor_id, limit + 1])?;
     let mut entries = Vec::new();
     while let Some(row) = rows.next()? {
-        entries.push((person_card(core, row)?, row.get::<_, String>(11)?));
+        entries.push((person_card(core, row)?, row.get::<_, String>(10)?));
     }
     let has_more = entries.len() > limit as usize;
     entries.truncate(limit as usize);
     let next_cursor = if has_more {
         entries.last().map(|(card, last_seen_at)| DiscoveryCursor {
-            favorite: card.favorite,
             last_seen_at: last_seen_at.clone(),
             listing_id: card.listing_id,
         })
@@ -277,7 +271,7 @@ pub enum SavedPersonKind {
 impl SavedPersonKind {
     fn predicate(self) -> &'static str {
         match self {
-            Self::Favorite => "favorite=1",
+            Self::Favorite => "preference='FAVORITE'",
             Self::Like => "preference='LIKE'",
             Self::Dislike => "preference='DISLIKE'",
         }
@@ -312,7 +306,6 @@ pub struct SavedPersonRow {
     pub person_id: i64,
     pub name: String,
     pub preference: Preference,
-    pub favorite: bool,
     pub card: Option<DiscoveryCard>,
     pub listing_count: u32,
     pub updated_at: String,
@@ -492,16 +485,15 @@ fn saved_people_in(
             person_id: row.get(1)?,
             name: row.get(2)?,
             preference: Preference::from_db(&raw)?,
-            favorite: row.get(8)?,
             card,
-            listing_count: row.get(22)?,
-            updated_at: row.get(14)?,
-            last_seen_at: row.get(15)?,
-            status: row.get(16)?,
-            status_checked_at: row.get(17)?,
-            latest_change_at: row.get(19)?,
-            latest_change_type: row.get(20)?,
-            recent: row.get(21)?,
+            listing_count: row.get(21)?,
+            updated_at: row.get(13)?,
+            last_seen_at: row.get(14)?,
+            status: row.get(15)?,
+            status_checked_at: row.get(16)?,
+            latest_change_at: row.get(18)?,
+            latest_change_type: row.get(19)?,
+            recent: row.get(20)?,
         });
     }
     let has_more = entries.len() > limit as usize;
@@ -530,7 +522,7 @@ pub(crate) fn active_search_cards(
                  WHERE m.snapshot_id=l.current_snapshot_id AND m.kind='IMAGE'
                  ORDER BY CASE WHEN m.role='PRIMARY' THEN 0 ELSE 1 END,m.position
                  LIMIT 1),
-                s.description,u.preference,u.favorite,r.has_video,r.has_ai_content,r.is_premium,s.traits_json
+                s.description,u.preference,r.has_video,r.has_ai_content,r.is_premium,s.traits_json
          FROM search_results r
          JOIN listings l ON l.listing_id=r.listing_id
          JOIN person_user_state u ON u.person_id=l.person_id
@@ -550,8 +542,7 @@ pub(crate) fn active_search_cards(
             r.get::<_, bool>(8)?,
             r.get::<_, bool>(9)?,
             r.get::<_, bool>(10)?,
-            r.get::<_, bool>(11)?,
-            r.get::<_, Option<String>>(12)?,
+            r.get::<_, Option<String>>(11)?,
         ))
     })?;
     let mut cards = Vec::new();
@@ -565,7 +556,6 @@ pub(crate) fn active_search_cards(
             relative,
             description,
             preference,
-            favorite,
             has_video,
             has_ai_content,
             is_premium,
@@ -592,7 +582,6 @@ pub(crate) fn active_search_cards(
             local_path,
             description,
             preference: Preference::from_db(&preference)?,
-            favorite,
             has_video,
             has_ai_content,
             is_premium,
@@ -689,11 +678,10 @@ mod tests {
         assert_eq!(visible[0].listing_id, lb);
         core.undo_swipe_preference(la, Preference::Like, Preference::None)
             .unwrap();
-        core.set_preference(b, Preference::Dislike).unwrap();
-        core.set_favorite(b, true).unwrap();
+        core.set_preference(b, Preference::Favorite).unwrap();
         let rows = active_search_cards(&core, 1, &all).unwrap();
-        assert_eq!(rows[0].preference, Preference::Dislike);
-        assert!(rows[0].favorite);
+        assert_eq!(rows[0].preference, Preference::Favorite);
+        core.set_preference(b, Preference::Dislike).unwrap();
         let hidden = crate::saved_search::LocalVisibility {
             hide_dislikes: true,
             ..all.clone()
@@ -755,7 +743,6 @@ mod tests {
         }
         core.set_preference(owners[1], Preference::Like).unwrap();
         core.set_preference(owners[2], Preference::Dislike).unwrap();
-        core.set_favorite(owners[1], true).unwrap();
         for hide_likes in [false, true] {
             for hide_dislikes in [false, true] {
                 let rules = crate::saved_search::LocalVisibility {
@@ -787,7 +774,7 @@ mod tests {
         let cards = active_search_cards(&core, 1, &rules).unwrap();
         assert_eq!(cards.len(), 2);
         assert_eq!(cards[1].listing_id, listings[1]);
-        assert!(cards[1].favorite);
+        assert_eq!(cards[1].preference, Preference::None);
         assert_eq!(
             active_search_cards(&core, 1, &Default::default())
                 .unwrap()
@@ -812,7 +799,7 @@ mod tests {
         assert_eq!(page(&core, 100, None).map(|p| p.cards).unwrap().len(), 1);
         core.set_preference(second, Preference::Like).unwrap();
         assert!(page(&core, 100, None).map(|p| p.cards).unwrap().is_empty());
-        core.set_favorite(first, true).unwrap();
+        core.set_preference(first, Preference::Favorite).unwrap();
         assert!(page(&core, 100, None).unwrap().cards.is_empty());
         let saved = core
             .saved_people_window(SavedPersonKind::Favorite, SavedPersonSort::Name, 100, 100)
@@ -820,12 +807,12 @@ mod tests {
         let favorites = saved.regular.rows;
         assert_eq!(favorites.len(), 1);
         assert_eq!(favorites[0].person_id, first);
-        assert!(favorites[0].favorite);
+        assert_eq!(favorites[0].preference, Preference::Favorite);
         core.set_preference(first, Preference::None).unwrap();
         let neutral = page(&core, 100, None).unwrap().cards;
         assert_eq!(neutral.len(), 1);
         assert_eq!(neutral[0].person_id, first);
-        assert!(neutral[0].favorite);
+        assert_eq!(neutral[0].preference, Preference::None);
     }
 
     #[test]
@@ -957,7 +944,7 @@ mod tests {
     }
 
     #[test]
-    fn saved_people_pages_count_canonical_people_and_keep_preferences_independent() {
+    fn saved_people_pages_count_canonical_people_across_preferences() {
         let core = LadiesCore::new(":memory:".into()).unwrap();
         let a = core.create_person(Some("Anna".into())).unwrap();
         let b = core.create_person(Some("anna".into())).unwrap();
@@ -970,11 +957,9 @@ mod tests {
             .unwrap();
         core.add_listing(b, None, "LADIES".into(), "saved-3".into(), None)
             .unwrap();
-        core.set_preference(a, Preference::Like).unwrap();
-        core.set_preference(b, Preference::Dislike).unwrap();
+        core.set_preference(a, Preference::Favorite).unwrap();
+        core.set_preference(b, Preference::Favorite).unwrap();
         core.set_preference(c, Preference::Like).unwrap();
-        core.set_favorite(a, true).unwrap();
-        core.set_favorite(b, true).unwrap();
         {
             let db = core.connection().unwrap();
             db.execute(
@@ -1003,20 +988,20 @@ mod tests {
         assert!(!next.has_more);
 
         let liked = saved(SavedPersonKind::Like, SavedPersonSort::Date, 1);
-        assert_eq!(liked.total, 2);
+        assert_eq!(liked.total, 1);
         assert_eq!(liked.rows[0].person_id, c);
         assert!(liked.rows[0].card.is_none());
-        assert!(liked.has_more);
-        let more = saved(SavedPersonKind::Like, SavedPersonSort::Date, 2);
-        assert_eq!(more.rows[0].person_id, c);
-        assert_eq!(more.rows[1].person_id, a);
-        assert!(more.rows[1].favorite);
-        assert!(!more.has_more);
-        core.undo_swipe_preference(first, Preference::Like, Preference::Dislike)
+        assert!(!liked.has_more);
+        core.undo_swipe_preference(first, Preference::Favorite, Preference::Dislike)
             .unwrap();
         let dislikes = saved(SavedPersonKind::Dislike, SavedPersonSort::Date, 100);
-        assert_eq!(dislikes.total, 2);
-        assert!(dislikes.rows.iter().all(|row| row.favorite));
+        assert_eq!(dislikes.total, 1);
+        assert_eq!(dislikes.rows[0].person_id, a);
+        assert_eq!(dislikes.rows[0].preference, Preference::Dislike);
+        assert_eq!(
+            saved(SavedPersonKind::Favorite, SavedPersonSort::Name, 10).total,
+            1
+        );
         assert_eq!(
             saved(SavedPersonKind::Like, SavedPersonSort::Date, 10).total,
             1
@@ -1030,7 +1015,7 @@ mod tests {
         let mut ids = Vec::new();
         for age in [0, 1, 2, 3, 129599, 129600, 129601] {
             let person = core.create_person(None).unwrap();
-            core.set_favorite(person, true).unwrap();
+            core.set_preference(person, Preference::Favorite).unwrap();
             let db = core.connection().unwrap();
             db.execute(
                 "INSERT INTO change_events(person_id,event_type,created_at)
@@ -1093,7 +1078,7 @@ mod tests {
         let new = core
             .add_listing(person, None, "LADIES".into(), "new".into(), None)
             .unwrap();
-        core.set_favorite(person, true).unwrap();
+        core.set_preference(person, Preference::Favorite).unwrap();
         {
             let db = core.connection().unwrap();
             db.execute(
@@ -1143,7 +1128,7 @@ mod tests {
         let c = core.create_person(Some("Éva".into())).unwrap();
         let d = core.create_person(Some("Zoe".into())).unwrap();
         for id in [a, b, c, d] {
-            core.set_favorite(id, true).unwrap();
+            core.set_preference(id, Preference::Favorite).unwrap();
         }
         let window = core
             .saved_people_window(SavedPersonKind::Favorite, SavedPersonSort::Name, 50, 50)
@@ -1174,7 +1159,7 @@ mod tests {
             )
             .unwrap();
         }
-        core.set_favorite(b, false).unwrap();
+        core.set_preference(b, Preference::None).unwrap();
         let new_name_window = core
             .saved_people_window(SavedPersonKind::Favorite, SavedPersonSort::Name, 1, 1)
             .unwrap();

@@ -979,7 +979,8 @@ mod tests {
             .unwrap();
         let second = window(&core, id.clone(), 10).unwrap();
         assert_ne!(first.searches[0].revision, second.searches[0].revision);
-        core.set_favorite(person, true).unwrap();
+        core.set_preference(person, crate::Preference::Favorite)
+            .unwrap();
         let third = window(&core, id.clone(), 10).unwrap();
         assert_ne!(second.searches[0].revision, third.searches[0].revision);
         core.save_person_note(listing, person, Some("fixture".into()))

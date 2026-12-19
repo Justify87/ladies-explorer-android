@@ -458,11 +458,11 @@ pub(crate) fn confirm(
         [source_id],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    let (pref, favorite, interest, note): (String, i64, String, Option<String>) = tx.query_row(
-        "SELECT preference,favorite,repeat_interest,private_note
+    let (pref, interest, note): (String, String, Option<String>) = tx.query_row(
+        "SELECT preference,repeat_interest,private_note
          FROM person_user_state WHERE person_id=?1",
         [source_id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     let (target_pref, target_interest, target_note): (String, String, Option<String>) = tx
         .query_row(
@@ -472,11 +472,23 @@ pub(crate) fn confirm(
         )
         .optional()?
         .ok_or(CoreError::PersonNotFound(target_id))?;
-    if pref != "NONE" && target_pref != "NONE" && pref != target_pref {
-        return Err(CoreError::IdentityConflict(
-            "Conflicting LIKE/DISLIKE decisions require explicit resolution".into(),
-        ));
-    }
+    let merged_pref = match (
+        crate::Preference::from_db(&pref)?,
+        crate::Preference::from_db(&target_pref)?,
+    ) {
+        (crate::Preference::None, other) | (other, crate::Preference::None) => other,
+        (crate::Preference::Favorite, _) | (_, crate::Preference::Favorite) => {
+            crate::Preference::Favorite
+        }
+        (crate::Preference::Like, crate::Preference::Like) => crate::Preference::Like,
+        (crate::Preference::Dislike, crate::Preference::Dislike) => crate::Preference::Dislike,
+        (crate::Preference::Like, crate::Preference::Dislike)
+        | (crate::Preference::Dislike, crate::Preference::Like) => {
+            return Err(CoreError::IdentityConflict(
+                "Conflicting LIKE/DISLIKE decisions require explicit resolution".into(),
+            ));
+        }
+    };
     if interest != "UNKNOWN" && target_interest != "UNKNOWN" && interest != target_interest {
         return Err(CoreError::IdentityConflict(
             "Conflicting repeat-interest decisions require explicit resolution".into(),
@@ -490,18 +502,12 @@ pub(crate) fn confirm(
         .join("\n\n");
     tx.execute(
         "UPDATE person_user_state SET
-         preference=CASE WHEN preference='NONE' THEN ?1 ELSE preference END,
-         favorite=MAX(favorite,?2),
-         repeat_interest=CASE WHEN repeat_interest='UNKNOWN' THEN ?3 ELSE repeat_interest END,
-         private_note=?4,
-         updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE person_id=?5",
+         preference=?1,
+         repeat_interest=CASE WHEN repeat_interest='UNKNOWN' THEN ?2 ELSE repeat_interest END,
+         private_note=?3,
+         updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE person_id=?4",
         params![
-            if target_pref == "NONE" {
-                pref.as_str()
-            } else {
-                target_pref.as_str()
-            },
-            favorite,
+            merged_pref.as_db(),
             interest,
             if combined_note.is_empty() {
                 None
@@ -804,6 +810,46 @@ mod tests {
     }
 
     #[test]
+    fn favorite_wins_merge_over_dislike() {
+        let core = LadiesCore::new(":memory:".into()).unwrap();
+        let source = core.create_person(Some("Source".into())).unwrap();
+        let target = core.create_person(Some("Target".into())).unwrap();
+        let listing = core
+            .add_listing(source, None, "LADIES".into(), "46".into(), None)
+            .unwrap();
+        let target_listing = core
+            .add_listing(target, None, "LADIES".into(), "47".into(), None)
+            .unwrap();
+        core.set_preference(source, crate::Preference::Favorite)
+            .unwrap();
+        core.set_preference(target, crate::Preference::Dislike)
+            .unwrap();
+        {
+            let db = core.connection().unwrap();
+            record_phone(&db, source, listing, Some("0170 5556688")).unwrap();
+            record_phone(&db, target, target_listing, Some("0170 5556688")).unwrap();
+            db.execute(
+                "INSERT INTO listing_snapshots (listing_id,fingerprint,normalized_phone)
+                 VALUES (?1,'fav-merge','+491705556688')",
+                [listing],
+            )
+            .unwrap();
+            db.execute(
+                "UPDATE listings SET current_snapshot_id=?1 WHERE listing_id=?2",
+                params![db.last_insert_rowid(), listing],
+            )
+            .unwrap();
+        }
+        let expected_snapshot = snapshot_id(&core, listing);
+        core.confirm_identity_match(listing, source, expected_snapshot, target)
+            .unwrap();
+        assert_eq!(
+            core.get_person(target).unwrap().unwrap().preference,
+            crate::Preference::Favorite
+        );
+    }
+
+    #[test]
     fn confirmed_merge_preserves_person_state_and_listing_links() {
         let core = LadiesCore::new(":memory:".into()).unwrap();
         let source = core.create_person(Some("From".into())).unwrap();
@@ -821,7 +867,8 @@ mod tests {
         let listing = core
             .add_listing(source, Some(sid), "LADIES".into(), "1".into(), None)
             .unwrap();
-        core.set_favorite(source, true).unwrap();
+        core.set_preference(source, crate::Preference::Favorite)
+            .unwrap();
         let target_listing = core
             .add_listing(target, None, "LADIES".into(), "2".into(), None)
             .unwrap();
@@ -934,8 +981,8 @@ mod tests {
         assert_eq!(map.profiles.len(), 2);
         assert_eq!(map.profiles[0].person_id, source);
         assert_eq!(map.profiles[1].person_id, target);
-        assert!(map.profiles[0].favorite);
-        assert!(!map.profiles[1].favorite);
+        assert_eq!(map.profiles[0].preference, crate::Preference::Favorite);
+        assert_eq!(map.profiles[1].preference, crate::Preference::None);
         assert_eq!(crate::identity::list(&core, listing).unwrap().len(), 1);
         let expected_snapshot = snapshot_id(&core, listing);
         core.confirm_identity_match(listing, source, expected_snapshot, target)
@@ -944,7 +991,7 @@ mod tests {
         let projection = core.profile_projection(listing).unwrap().unwrap();
         assert_eq!(projection.identity.person_id, target);
         assert_eq!(projection.person.person_id, target);
-        assert!(projection.person.favorite);
+        assert_eq!(projection.person.preference, crate::Preference::Favorite);
         let active = core
             .active_search_cards(1, crate::LocalVisibility::default())
             .unwrap();
@@ -958,7 +1005,8 @@ mod tests {
         assert!(
             active
                 .iter()
-                .all(|card| card.person_id == target && card.favorite)
+                .all(|card| card.person_id == target
+                    && card.preference == crate::Preference::Favorite)
         );
         let after = core.saved_search_window(saved_search, 10).unwrap();
         assert_eq!(after.cards.len(), 2);
@@ -983,9 +1031,13 @@ mod tests {
         assert!(
             map.profiles
                 .iter()
-                .all(|profile| profile.person_id == target && profile.favorite)
+                .all(|profile| profile.person_id == target
+                    && profile.preference == crate::Preference::Favorite)
         );
-        assert!(core.get_person(target).unwrap().unwrap().favorite);
+        assert_eq!(
+            core.get_person(target).unwrap().unwrap().preference,
+            crate::Preference::Favorite
+        );
         let saved = core
             .saved_people_window(
                 crate::SavedPersonKind::Favorite,
@@ -1045,8 +1097,7 @@ mod tests {
         );
         assert_eq!(core.profile_identity(listing).unwrap().person_id, target);
         let state = core.get_person(target).unwrap().unwrap();
-        assert!(state.favorite);
-        assert_eq!(state.preference, crate::Preference::None);
+        assert_eq!(state.preference, crate::Preference::Favorite);
         assert_eq!(
             core.person_note(listing, target).unwrap().as_deref(),
             Some("Target note\n\nSource note")

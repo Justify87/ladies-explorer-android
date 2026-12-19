@@ -15,8 +15,7 @@ fn m05_native_reference_fixture() {
     assert_eq!(status.source_profile_count, 8);
 
     let person = core.get_person(2).unwrap().unwrap();
-    assert_eq!(person.preference, Preference::Like);
-    assert!(person.favorite);
+    assert_eq!(person.preference, Preference::Favorite);
     let person_one_listing: i64 = {
         let db = core.connection().unwrap();
         db.query_row(
