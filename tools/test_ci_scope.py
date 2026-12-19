@@ -435,7 +435,9 @@ class WorkflowGateTest(unittest.TestCase):
     def test_pr_trigger_and_draft_gate_wiring(self):
         trigger = self.workflow.split("permissions:", 1)[0]
         self.assertIn("branches: [main]", trigger)
-        self.assertIn("types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]", trigger)
+        self.assertIn("types: [opened, reopened, ready_for_review]", trigger)
+        self.assertIn("options: [all, core, android]", trigger)
+        self.assertIn("test_filter:", trigger)
         self.assertNotIn("paths-ignore:", trigger)
         self.assertNotIn("paths:", trigger)
         self.assertIn("workflow_dispatch:", trigger)
@@ -453,6 +455,29 @@ class WorkflowGateTest(unittest.TestCase):
             section = self.workflow.split("  " + job + ":\n", 1)[1]
             self.assertIn("    needs: scope", section.split("    steps:", 1)[0])
             self.assertIn("needs.scope.outputs.mode == 'full'", section.split("    steps:", 1)[0])
+        self.assertIn("inputs.scope != 'android'", self.workflow.split("  core:\n", 1)[1].split("    steps:", 1)[0])
+        self.assertIn("inputs.scope != 'core'", self.workflow.split("  android:\n", 1)[1].split("    steps:", 1)[0])
+
+    def test_actual_gate_narrow_dispatch_selection(self):
+        body = self.shell_body("Evaluate required CI gate")
+        base = dict(PR_READY="true", EVENT="workflow_dispatch", SCOPE_RESULT="success", MODE="full",
+                    NATIVE_REQUIRED="false", PERFORMANCE_REQUIRED="false")
+        cases = [("core", "success", "skipped", "", "", True),
+                 ("android", "skipped", "success", "skipped", "skipped", True),
+                 ("core", "success", "success", "skipped", "skipped", False),
+                 ("android", "success", "success", "skipped", "skipped", False),
+                 ("core", "skipped", "skipped", "", "", False),
+                 ("bogus", "success", "success", "skipped", "skipped", False)]
+        for selection, core, android, native, performance, ok in cases:
+            with self.subTest(selection=selection, core=core, android=android):
+                result, _ = self.run_shell(body, dict(base, SELECTION=selection, CORE_RESULT=core,
+                                                      ANDROID_RESULT=android, NATIVE_OUTCOME=native,
+                                                      PERFORMANCE_OUTCOME=performance))
+                self.assertEqual(ok, result.returncode == 0, result.stderr)
+        result, _ = self.run_shell(body, dict(base, SELECTION="core", CORE_RESULT="success",
+                                              ANDROID_RESULT="skipped", NATIVE_REQUIRED="true",
+                                              NATIVE_OUTCOME="", PERFORMANCE_OUTCOME=""))
+        self.assertNotEqual(0, result.returncode)
 
     def test_actual_gate_valid_profiles_and_negative_mutations(self):
         body = self.shell_body("Evaluate required CI gate")

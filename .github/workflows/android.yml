@@ -3,9 +3,20 @@ name: Android and Rust
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    # Pushes do not rerun PR checks: development iterates narrowly per dispatch,
+    # PR runs happen when the PR is ready for review.
+    types: [opened, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
+      scope:
+        description: 'Jobs to run: all, core (Core and contracts) or android (Android integration)'
+        type: choice
+        options: [all, core, android]
+        default: all
+      test_filter:
+        description: 'Optional narrow test filter: Cargo test name (scope core) or Gradle --tests pattern for testDebugUnitTest (scope android)'
+        type: string
+        default: ''
       verify_native_cache:
         description: 'Optional diagnostic only: verify native task cache contract (slow)'
         type: boolean
@@ -18,7 +29,7 @@ on:
 permissions:
   contents: read
 
-# New commits and draft transitions supersede outdated PR checks, not manual builds.
+# Newer PR runs supersede outdated PR checks, not manual builds.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -39,6 +50,21 @@ jobs:
           # PR scope verifies the checked merge and both parents.
           fetch-depth: 2
           persist-credentials: false
+      - name: Validate dispatch selection
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        env:
+          SELECTION: ${{ inputs.scope }}
+          TEST_FILTER: ${{ inputs.test_filter }}
+          VERIFY_NATIVE_CACHE: ${{ inputs.verify_native_cache }}
+          MEASURE_ANDROID_BUILD: ${{ inputs.measure_android_build }}
+        run: |
+          case "$SELECTION" in all|core|android) ;; *) echo "Invalid scope: $SELECTION" >&2; exit 1 ;; esac
+          if [ "$SELECTION" = all ] && [ -n "$TEST_FILTER" ]; then
+            echo 'test_filter needs scope core or android.' >&2; exit 1
+          fi
+          if [ "$SELECTION" = core ] && { [ "$VERIFY_NATIVE_CACHE" = true ] || [ "$MEASURE_ANDROID_BUILD" = true ]; }; then
+            echo 'Android diagnostics need scope all or android.' >&2; exit 1
+          fi
       - name: Verify scope policy
         run: python3 -m unittest discover -s tools -p test_ci_scope.py
       - name: Classify complete event diff
@@ -54,7 +80,8 @@ jobs:
   core:
     name: Core and contracts
     needs: scope
-    if: ${{ needs.scope.outputs.mode == 'full' }}
+    # inputs.scope is empty outside workflow_dispatch.
+    if: ${{ needs.scope.outputs.mode == 'full' && inputs.scope != 'android' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -96,10 +123,17 @@ jobs:
       - name: Rust unit tests
         if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
         working-directory: rust
-        run: cargo test --workspace --locked
+        env:
+          TEST_FILTER: ${{ inputs.scope == 'core' && inputs.test_filter || '' }}
+        run: |
+          if [ -n "$TEST_FILTER" ]; then
+            cargo test --workspace --locked -- "$TEST_FILTER"
+          else
+            cargo test --workspace --locked
+          fi
 
       - name: Synthetic native database regression
-        if: ${{ !cancelled() && steps.rust.outcome == 'success' && steps.fixture.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' && steps.fixture.outcome == 'success' && !(inputs.scope == 'core' && inputs.test_filter != '') }}
         working-directory: rust
         run: M05_REFERENCE_DB="$RUNNER_TEMP/m05-reference/ladies.sqlite" cargo test --workspace --locked m05_native_reference_fixture -- --ignored
 
@@ -111,7 +145,7 @@ jobs:
   android:
     name: Android integration
     needs: scope
-    if: ${{ needs.scope.outputs.mode == 'full' }}
+    if: ${{ needs.scope.outputs.mode == 'full' && inputs.scope != 'core' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     outputs:
@@ -213,14 +247,19 @@ jobs:
         id: gradle
         env:
           CI05_DIAGNOSTICS: ${{ needs.scope.outputs.performance_measurement }}
+          TEST_FILTER: ${{ inputs.scope == 'android' && inputs.test_filter || '' }}
         run: |
           args=()
+          tests=()
+          if [ -n "$TEST_FILTER" ]; then
+            tests=(--tests "$TEST_FILTER")
+          fi
           if [ "$CI05_DIAGNOSTICS" = true ]; then
             args+=(--info -Dorg.gradle.caching.debug=true -Pkotlin.build.report.output=file)
           fi
           set -o pipefail
           log="$RUNNER_TEMP/android-gradle-build.log"
-          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug -Pladies.abis=arm64-v8a -Pladies.nativeCache=true --stacktrace --continue --profile --console=plain "${args[@]}" | tee "$log"
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest "${tests[@]}" :app:lintDebug -Pladies.abis=arm64-v8a -Pladies.nativeCache=true --stacktrace --continue --profile --console=plain "${args[@]}" | tee "$log"
           if grep -Fxq '> Task :app:cargoBuildDebug' "$log" &&
              grep -Fxq '> Task :app:uniffiBindgenDebug' "$log" &&
              ! grep -Fq 'CI02: native task output cache disabled' "$log"; then
@@ -315,6 +354,9 @@ jobs:
         shell: bash
         env:
           PR_READY: ${{ github.event_name != 'pull_request' || (toJSON(github.event.pull_request.draft) == 'false' && github.event.action != 'converted_to_draft') }}
+          EVENT: ${{ github.event_name }}
+          SELECTION: ${{ inputs.scope || 'all' }}
+          TEST_FILTER: ${{ inputs.test_filter }}
           SCOPE_RESULT: ${{ needs.scope.result }}
           MODE: ${{ needs.scope.outputs.mode }}
           CORE_RESULT: ${{ needs.core.result }}
@@ -328,9 +370,22 @@ jobs:
             echo 'Draft PR: CI deferred; this gate is not merge evidence.' >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+          core_expected=success
+          android_expected=success
+          # Unset outside the workflow (gate policy tests): full selection.
+          case "${SELECTION:-all}" in
+            all) ;;
+            core) android_expected=skipped ;;
+            android) core_expected=skipped ;;
+            *) echo "Invalid scope selection: $SELECTION" >&2; exit 1 ;;
+          esac
           {
             echo "### Required CI gate"
             echo ""
+            if [ "$EVENT" != pull_request ]; then
+              echo "Manual run (scope: $SELECTION, test filter: ${TEST_FILTER:-none}); only PR runs are merge evidence."
+              echo ""
+            fi
             echo "| Check | Expected | Actual |"
             echo "| --- | --- | --- |"
             printf '| Scope (%s) | success | %s |\n' "$MODE" "$SCOPE_RESULT"
@@ -340,8 +395,8 @@ jobs:
               echo "| Native cache qualification | not run again | ${NATIVE_OUTCOME:-no step (job skipped)} |"
               echo "| Performance measurement | not run again | ${PERFORMANCE_OUTCOME:-no step (job skipped)} |"
             else
-              echo "| Core and contracts | success | $CORE_RESULT |"
-              echo "| Android integration | success | $ANDROID_RESULT |"
+              echo "| Core and contracts | $core_expected | $CORE_RESULT |"
+              echo "| Android integration | $android_expected | $ANDROID_RESULT |"
               echo "| Native cache qualification (selected: $NATIVE_REQUIRED) | $(if [ "$NATIVE_REQUIRED" = true ]; then echo success; else echo skipped; fi) | ${NATIVE_OUTCOME:-missing} |"
               echo "| Performance measurement (selected: $PERFORMANCE_REQUIRED) | $(if [ "$PERFORMANCE_REQUIRED" = true ]; then echo success; else echo skipped; fi) | ${PERFORMANCE_OUTCOME:-missing} |"
             fi
@@ -357,8 +412,15 @@ jobs:
               test -z "$PERFORMANCE_OUTCOME"
               ;;
             full:false:false|full:true:false|full:false:true|full:true:true)
-              test "$CORE_RESULT" = success
-              test "$ANDROID_RESULT" = success
+              test "$CORE_RESULT" = "$core_expected"
+              test "$ANDROID_RESULT" = "$android_expected"
+              if [ "$android_expected" = skipped ]; then
+                # Dispatch validation forbids diagnostics without the Android job.
+                test "$NATIVE_REQUIRED:$PERFORMANCE_REQUIRED" = false:false
+                test -z "$NATIVE_OUTCOME"
+                test -z "$PERFORMANCE_OUTCOME"
+                exit 0
+              fi
               for pair in "$NATIVE_REQUIRED:$NATIVE_OUTCOME" "$PERFORMANCE_REQUIRED:$PERFORMANCE_OUTCOME"; do
                 case "$pair" in
                   true:success|false:skipped) ;;
