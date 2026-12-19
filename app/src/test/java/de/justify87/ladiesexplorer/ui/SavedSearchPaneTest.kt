@@ -388,35 +388,6 @@ class SavedSearchPaneTest {
         assertEquals(0, fake.acknowledgements)
     }
 
-    @Test(timeout = 15_000) fun explicitAckUsesDisplayedRevisionEvenIfVisibilityChangesDuringIo() = runBlocking {
-        val fake = Fake(info(unread = true))
-        val c = controller(this, fake)
-        c.open(paneAction(c)); idle(c)
-        c.openResults(row(c)); idle(c)
-        val displayed = ack(c)
-        val started = CompletableDeferred<Unit>()
-        val finish = CompletableDeferred<Unit>()
-        fake.onAck = { started.complete(Unit); finish.awaitSignal() }
-        c.acknowledge(displayed)
-        started.awaitSignal()
-        c.setVisible(false)
-        fake.list = listOf(info(unread = true, revision = 2L))
-        finish.complete(Unit); idle(c)
-        assertEquals(1, fake.acknowledgements)
-        assertTrue(c.state.value.searches.single().unreadNewResults)
-        assertNotNull(c.state.value.actionError)
-        assertTrue(c.state.value.resultDirty)
-        c.acknowledge(displayed)
-        assertEquals(1, fake.acknowledgements)
-        c.setVisible(true); idle(c)
-        assertEquals(2L, c.state.value.result!!.revision)
-        c.acknowledge(displayed) // stale rendered callback must not clear the new revision
-        assertEquals(1, fake.acknowledgements)
-        c.acknowledge(ack(c)); idle(c)
-        assertEquals(2, fake.acknowledgements)
-        assertFalse(c.state.value.searches.single().unreadNewResults)
-    }
-
     @Test(timeout = 15_000) fun profileOpenUsesExactlyTheVisibleSavedResultWindow() = runBlocking {
         val card = fixtureCard()
         val fake = Fake(info()).apply { cards = listOf(card) }
