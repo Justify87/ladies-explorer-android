@@ -60,7 +60,7 @@ class PriceProfileDeviceTest {
             { PersonDetail(emptyList(), 0u, 0u, 0u, 0u) },
             { _, _, _ -> emptyList() },
         )
-        val notes = NoteEditorActions({ _, _ -> }, { _, _ -> }, { _, _, _ -> }, { _, _ -> }, { _, _ -> })
+        val notes = NoteEditorActions({ _, _ -> }, { _, _, _ -> })
         var pxPerDp = 1f
         lateinit var listState: LazyListState
         rule.setContent {

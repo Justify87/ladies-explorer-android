@@ -235,18 +235,26 @@ class CoreStore(context: Context) {
         recorded("status") { engine.status() }
     }
 
-    suspend fun setSwipePreference(listingId: Long, personId: Long, expected: Preference?, preference: Preference): Preference =
-        withContext(Dispatchers.IO) { engine.setSwipePreference(listingId, personId, expected, preference) }
+    /** A non-null [expected] makes the write a compare-and-set undo; null is a plain swipe. */
+    suspend fun setSwipePreference(listingId: Long, expected: Preference?, preference: Preference): Preference =
+        withContext(Dispatchers.IO) {
+            if (expected == null) {
+                engine.setSwipePreference(listingId, preference)
+            } else {
+                engine.undoSwipePreference(listingId, expected, preference)
+                expected
+            }
+        }
 
-    suspend fun setPersonPreferenceIf(personId: Long, expected: Preference, preference: Preference) = withContext(Dispatchers.IO) {
-        recorded("setPersonPreferenceIf") { engine.setPersonPreferenceIf(personId, expected, preference) }
+    suspend fun setPersonPreference(personId: Long, preference: Preference) = withContext(Dispatchers.IO) {
+        recorded("setPersonPreference") { engine.setPreference(personId, preference) }
     }
 
-    suspend fun setListingFavorite(listingId: Long, personId: Long, expected: Boolean, favorite: Boolean) =
-        withContext(Dispatchers.IO) { engine.setListingFavorite(listingId, personId, expected, favorite) }
+    suspend fun setListingFavorite(listingId: Long, favorite: Boolean) =
+        withContext(Dispatchers.IO) { engine.setListingFavorite(listingId, favorite) }
 
-    suspend fun setPersonFavoriteIf(personId: Long, expected: Boolean, favorite: Boolean) = withContext(Dispatchers.IO) {
-        recorded("setPersonFavoriteIf") { engine.setPersonFavoriteIf(personId, expected, favorite) }
+    suspend fun setPersonFavorite(personId: Long, favorite: Boolean) = withContext(Dispatchers.IO) {
+        recorded("setPersonFavorite") { engine.setFavorite(personId, favorite) }
     }
 
     suspend fun loadDefaultSearch(): SavedSearchDefinition? = withContext(Dispatchers.IO) {
@@ -344,8 +352,8 @@ class CoreStore(context: Context) {
     suspend fun personNote(listingId: Long, personId: Long): String? =
         withContext(Dispatchers.IO) { engine.personNote(listingId, personId) }
 
-    suspend fun savePersonNote(listingId: Long, personId: Long, expected: String?, note: String?) =
-        withContext(Dispatchers.IO) { engine.savePersonNote(listingId, personId, expected, note) }
+    suspend fun savePersonNote(listingId: Long, personId: Long, note: String?) =
+        withContext(Dispatchers.IO) { engine.savePersonNote(listingId, personId, note) }
 
     suspend fun encounters(listingId: Long, personId: Long): List<Encounter> =
         withContext(Dispatchers.IO) { engine.encounters(listingId, personId) }
@@ -354,13 +362,13 @@ class CoreStore(context: Context) {
         withContext(Dispatchers.IO) { engine.createEncounter(listingId, personId, values) }
 
     suspend fun updateEncounter(
-        listingId: Long, personId: Long, expected: Encounter, values: EncounterValues,
+        listingId: Long, personId: Long, encounterId: Long, values: EncounterValues,
     ): Encounter = withContext(Dispatchers.IO) {
-        engine.updateEncounter(listingId, personId, expected, values)
+        engine.updateEncounter(listingId, personId, encounterId, values)
     }
 
-    suspend fun deleteEncounter(listingId: Long, personId: Long, expected: Encounter) =
-        withContext(Dispatchers.IO) { engine.deleteEncounter(listingId, personId, expected) }
+    suspend fun deleteEncounter(listingId: Long, personId: Long, encounterId: Long) =
+        withContext(Dispatchers.IO) { engine.deleteEncounter(listingId, personId, encounterId) }
 
     suspend fun priceOverview(listingId: Long, personId: Long): PriceOverview =
         withContext(Dispatchers.IO) { engine.priceOverview(listingId, personId) }
@@ -369,13 +377,13 @@ class CoreStore(context: Context) {
         withContext(Dispatchers.IO) { engine.createPriceList(listingId, personId, values) }
 
     suspend fun updatePriceList(
-        listingId: Long, personId: Long, expected: PriceList, values: PriceListValues,
+        listingId: Long, personId: Long, priceListId: Long, values: PriceListValues,
     ): PriceList = withContext(Dispatchers.IO) {
-        engine.updatePriceList(listingId, personId, expected, values)
+        engine.updatePriceList(listingId, personId, priceListId, values)
     }
 
-    suspend fun deletePriceList(listingId: Long, personId: Long, expected: PriceList) =
-        withContext(Dispatchers.IO) { engine.deletePriceList(listingId, personId, expected) }
+    suspend fun deletePriceList(listingId: Long, personId: Long, priceListId: Long) =
+        withContext(Dispatchers.IO) { engine.deletePriceList(listingId, personId, priceListId) }
 
     suspend fun compareSnapshots(personId: Long, fromId: Long, toId: Long): List<SnapshotDifference> =
         withContext(Dispatchers.IO) { engine.compareSnapshots(personId, fromId, toId) }
@@ -419,6 +427,6 @@ class CoreStore(context: Context) {
     suspend fun deleteSavedSearch(id: String) =
         withContext(Dispatchers.IO) { engine.deleteSavedSearch(id) }
 
-    suspend fun acknowledgeSavedSearch(id: String, revision: Long): Boolean =
-        withContext(Dispatchers.IO) { engine.acknowledgeSavedSearchRevision(id, revision) }
+    suspend fun acknowledgeSavedSearch(id: String): Boolean =
+        withContext(Dispatchers.IO) { engine.acknowledgeSavedSearchRevision(id) }
 }

@@ -98,10 +98,9 @@ internal fun MapScreen(
     state: MapUiState,
     search: SearchUiState,
     onCancelSearch: () -> Unit,
-    onCancel: (MapControlAction) -> Unit,
+    onCancel: () -> Unit,
     membershipCurrent: Boolean,
-    generation: Long,
-    onProfile: (MapProfileOpenAction) -> Unit,
+    onProfile: (MapProfile) -> Unit,
     onMode: (DiscoverMode) -> Unit,
     profileEnabled: Boolean,
     modifier: Modifier = Modifier,
@@ -119,7 +118,6 @@ internal fun MapScreen(
     val density = LocalDensity.current
     val attributionInset = with(density) { maxOf(nativeAttribution.height, geoNamesHeight).toDp() }
     val attributionEnd = with(density) { nativeAttribution.width.toDp() }
-    val controls = MapControlAction(state, generation)
     val overview = state.overview.takeIf { membershipCurrent }
     val points = overview?.profiles.orEmpty()
     val thumbnailPaths = remember(points, state.membership) {
@@ -220,7 +218,7 @@ internal fun MapScreen(
                 activeLocalPath = active?.listingId?.let(thumbnailPaths::get),
                 selectionCount = selection.size,
                 profileEnabled = membershipCurrent && profileEnabled && !state.loading,
-                onCancel = { onCancel(controls) },
+                onCancel = onCancel,
                 onRetryTiles = { tileState = MapTileState.Loading; mapAttempt++ },
                 onPickAll = { closePanel(); picker = MapPickerScope.All },
                 onPickLocation = { closePanel(); picker = MapPickerScope.Location },
@@ -228,7 +226,7 @@ internal fun MapScreen(
                 onOpen = { person ->
                     if (overview != null) {
                         cameraReader?.invoke()?.let { camera = it }
-                        onProfile(MapProfileOpenAction(overview, person, generation))
+                        onProfile(person)
                     }
                 },
                 modifier = panelModifier,

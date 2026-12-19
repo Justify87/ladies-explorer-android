@@ -40,7 +40,7 @@ internal class ProfileProjectionCallbacks(
     val profileChanged: () -> Unit = {},
 )
 
-/** Detail generation fences delivery; swipe merges must not open detail routes. */
+/** Swipe merges must not open detail routes. */
 internal class StandaloneProfileOperations<C : Any>(
     private val scope: CoroutineScope,
     private val _searchUiState: MutableStateFlow<SearchUiState>,
@@ -50,8 +50,9 @@ internal class StandaloneProfileOperations<C : Any>(
     private val io: StandaloneProfileIo<C>,
     private val projections: ProfileProjectionCallbacks,
 ) {
-    private val profileGeneration = RequestGeneration()
-    private val projectionGeneration = RequestGeneration()
+    // Counters bump on every new or closed profile; native results of older ones are dropped on delivery.
+    private var profileSession = 0L
+    private var projectionRevision = 0L
     private class MissingLocalProfile : IllegalStateException("Kein gespeichertes Profil vorhanden")
     private class NativeProfileCall<C>(val control: C) {
         val drained = CompletableDeferred<Unit>()
@@ -71,7 +72,7 @@ internal class StandaloneProfileOperations<C : Any>(
     private var localProfileKnown = false
 
     private fun currentDetail(session: Long, listingId: Long): Boolean =
-        presentationVisible && profileGeneration.isCurrent(session) &&
+        presentationVisible && (session == profileSession) &&
             _searchUiState.value.profileOpen && requestedListingId == listingId
 
     /** Superseded detail successes and failures have no UI effect. */
@@ -82,9 +83,9 @@ internal class StandaloneProfileOperations<C : Any>(
         publish: SearchUiState.(NativeProfileProjection, Long) -> SearchUiState,
     ): NativeProfileProjection? {
         if (!currentDetail(session, listingId)) return null
-        projectionGeneration.invalidate()
-        val ticket = projectionGeneration.value
-        fun admitted() = currentDetail(session, listingId) && projectionGeneration.isCurrent(ticket)
+        projectionRevision++
+        val ticket = projectionRevision
+        fun admitted() = currentDetail(session, listingId) && (ticket == projectionRevision)
         try {
             val local = io.profileProjection(listingId) ?: throw MissingLocalProfile()
             check(local.profile.listingId == listingId && local.identity.personId == local.person.personId) {
@@ -113,7 +114,7 @@ internal class StandaloneProfileOperations<C : Any>(
 
     private fun revokeDetail(session: Long, listingId: Long) {
         if (!currentDetail(session, listingId)) return
-        projectionGeneration.invalidate()
+        projectionRevision++
         _searchUiState.update { it.invalidateMergedProfile(listingId) }
     }
 
@@ -130,14 +131,14 @@ internal class StandaloneProfileOperations<C : Any>(
     )
 
     fun invalidateProfileRequest() {
-        profileGeneration.invalidate()
-        projectionGeneration.invalidate()
+        profileSession++
+        projectionRevision++
         sourceCall?.cancel(io.cancelSource)
         archiveCall?.cancel(io.cancelArchive)
     }
 
     private fun admitsSession(session: Long): Boolean =
-        presentationVisible && profileGeneration.isCurrent(session) &&
+        presentationVisible && (session == profileSession) &&
             _searchUiState.value.let { it.profileOpen && it.profileSessionId == session }
 
     fun cancelMediaArchive(session: Long, attempt: Long) {
@@ -165,7 +166,7 @@ internal class StandaloneProfileOperations<C : Any>(
         requestedPersonId = personId
         localProfileKnown = false
         beforeOpen()
-        val requestId = profileGeneration.value
+        val requestId = profileSession
         _searchUiState.update {
             it.copy(profileOpen=true,profileSessionId=requestId,loading=true,
                 profileRead=null,profileMatchContext=matchContext,profileRetryFromArchive=false,profileSourceRetryAllowed=false,error=null,actionBusy=false,actionError=null,
@@ -192,7 +193,7 @@ internal class StandaloneProfileOperations<C : Any>(
             try {
                 sourceCall?.drained?.await()
                 archiveCall?.drained?.await()
-                if (!profileGeneration.isCurrent(requestId)) return@launch
+                if (requestId != profileSession) return@launch
                 try {
                     val call = NativeProfileCall(io.newSourceControl())
                     check(sourceCall == null)
@@ -218,7 +219,7 @@ internal class StandaloneProfileOperations<C : Any>(
                 } catch (failure: CancellationException) {
                     throw failure
                 } catch (failure: Exception) {
-                    if (!profileGeneration.isCurrent(requestId)) return@launch
+                    if (requestId != profileSession) return@launch
                     if (!io.hasCachedProfile(listingId)) {
                         missingInitialProfile = true
                         throw failure
@@ -227,7 +228,7 @@ internal class StandaloneProfileOperations<C : Any>(
                     showingArchive = true
                     refreshError = "Archivierte Profildaten: Online-Aktualisierung fehlgeschlagen (${failure.message ?: "Netzwerk nicht verfügbar"})."
                 }
-                if (!profileGeneration.isCurrent(requestId)) return@launch
+                if (requestId != profileSession) return@launch
                 localReadReady = true
                 val local = readDetail(requestId, listingId) { value, revision ->
                     withProjection(value, revision, showingArchive, refreshError).copy(loading=false,
@@ -253,7 +254,7 @@ internal class StandaloneProfileOperations<C : Any>(
                         null
                     }
                     coroutineContext.ensureActive()
-                    if (profileGeneration.isCurrent(requestId)) {
+                    if (requestId == profileSession) {
                         try {
                             readDetail(requestId, listingId) { updated, revision ->
                                 withProjection(updated, revision)
@@ -269,7 +270,7 @@ internal class StandaloneProfileOperations<C : Any>(
                         } catch (cancellation: CancellationException) {
                             throw cancellation
                         } catch (_: Exception) {
-                            if (profileGeneration.isCurrent(requestId)) {
+                            if (requestId == profileSession) {
                                 _searchUiState.update {
                                     // Revoke stale actions and retry the projection, not the archive.
                                     it.copy(
@@ -282,7 +283,7 @@ internal class StandaloneProfileOperations<C : Any>(
                     }
                 } finally {
                     if (archiveCall === call) archiveCall = null
-                    if (profileGeneration.isCurrent(requestId)) _searchUiState.update { it.copy(archiving=false) }
+                    if (requestId == profileSession) _searchUiState.update { it.copy(archiving=false) }
                     try {
                         projections.profileChanged()
                         projections.savedSearch()
@@ -292,10 +293,10 @@ internal class StandaloneProfileOperations<C : Any>(
                     }
                 }
             } catch (cancellation: CancellationException) {
-                if (profileGeneration.isCurrent(requestId)) _searchUiState.update { it.copy(loading=false,archiving=false) }
+                if (requestId == profileSession) _searchUiState.update { it.copy(loading=false,archiving=false) }
                 throw cancellation
             } catch (failure: Exception) {
-                if (profileGeneration.isCurrent(requestId)) {
+                if (requestId == profileSession) {
                     _searchUiState.update {
                         it.copy(loading=false,archiving=false,error=failure.message ?: "Profil konnte nicht geladen werden",
                             retryProfileListingId = listingId,
@@ -317,14 +318,14 @@ internal class StandaloneProfileOperations<C : Any>(
         if (!visible) {
             invalidateProfileRequest()
             _searchUiState.update {
-                it.copy(profileSessionId = profileGeneration.value, profileRead = null,
+                it.copy(profileSessionId = profileSession, profileRead = null,
                     profileRetryFromArchive = it.profileRead?.fromArchive ?: it.profileRetryFromArchive,
                     profileSourceRetryAllowed = false,
                     retryProfileListingId = listing, loading = false, archiving = false,
                     actionBusy = false, actionError = null, mediaArchive = null)
             }
         } else {
-            val ticket = profileGeneration.value
+            val ticket = profileSession
             scope.launch {
                 _discoverState.first { !it.busy }
                 if (admitsSession(ticket)) recoverProfileProjection(explicitSourceRetry = false)
@@ -353,7 +354,7 @@ internal class StandaloneProfileOperations<C : Any>(
             try {
                 sourceCall?.drained?.await()
                 archiveCall?.drained?.await()
-                if (!presentationVisible || !profileGeneration.isCurrent(requestId)) return@launch
+                if (!presentationVisible || requestId != profileSession) return@launch
                 try {
                     readDetail(requestId, listingId, allowMissing = true) { local, revision ->
                         withProjection(local, revision)
@@ -369,7 +370,7 @@ internal class StandaloneProfileOperations<C : Any>(
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (failure: Exception) {
-                if (profileGeneration.isCurrent(requestId)) {
+                if (requestId == profileSession) {
                     _searchUiState.update { it.copy(actionError = if (failure is MissingLocalProfile)
                         if (_searchUiState.value.profileSourceRetryAllowed)
                             "Kein lokales Profil vorhanden. Online-Abruf kann ausdrücklich wiederholt werden."
@@ -377,7 +378,7 @@ internal class StandaloneProfileOperations<C : Any>(
                         else "Ansicht konnte nicht aktualisiert werden.") }
                 }
             } finally {
-                if (profileGeneration.isCurrent(requestId)) _searchUiState.update { it.copy(actionBusy = false) }
+                if (requestId == profileSession) _searchUiState.update { it.copy(actionBusy = false) }
             }
         }
     }
@@ -398,7 +399,7 @@ internal class StandaloneProfileOperations<C : Any>(
         }
         val sourceOwner = token.ownerId
         val listingId = token.listingId
-        fun detailCurrent() = detailRequest != null && profileGeneration.isCurrent(detailRequest)
+        fun detailCurrent() = detailRequest != null && (detailRequest == profileSession)
         fun report(message: String) {
             if (detailCurrent()) _searchUiState.update { it.copy(actionError = message) }
             else _discoverState.update { it.copy(mutationError = message) }

@@ -35,21 +35,20 @@ private val savedKinds = listOf(
 internal fun SavedPeopleScreen(
     state: DiscoverUiState,
     controlsEnabled: Boolean,
-    onKind: (SavedPeopleControlAction, SavedPersonKind) -> Unit,
-    onSort: (SavedPeopleControlAction, SavedPersonSort) -> Unit,
-    onRefresh: (SavedPeopleControlAction) -> Unit,
-    onProfile: (SavedPersonAction) -> Unit,
-    onFavorite: (SavedPersonAction) -> Unit,
-    onPreference: (SavedPersonAction, Preference) -> Unit,
-    onLoadMore: (SavedPeoplePageAction) -> Unit,
-    onCheckAll: (SavedStatusBatchAction) -> Unit,
-    onCheckSingle: (SavedPersonAction) -> Unit,
-    onCancelCheck: (SavedStatusCancelAction) -> Unit,
+    onKind: (SavedPersonKind) -> Unit,
+    onSort: (SavedPersonSort) -> Unit,
+    onRefresh: () -> Unit,
+    onProfile: (SavedPersonRow) -> Unit,
+    onFavorite: (SavedPersonRow) -> Unit,
+    onPreference: (SavedPersonRow, Preference) -> Unit,
+    onLoadMore: (Boolean) -> Unit,
+    onCheckAll: () -> Unit,
+    onCheckSingle: (SavedPersonRow) -> Unit,
+    onCancelCheck: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scrollMemory = rememberSaveableStateHolder()
     val enabled = !state.loading && !state.busy
-    val controlAction = state.savedPeopleControlAction()
     val page = state.savedPage
     val recent = state.savedRecent
     Column(modifier.fillMaxSize().padding(horizontal = shellContentInset())) {
@@ -59,7 +58,7 @@ internal fun SavedPeopleScreen(
                     savedKinds.forEach { (kind, label) ->
                         ScreenChoice(
                             selected = state.savedKind == kind,
-                            onClick = { onKind(controlAction, kind) },
+                            onClick = { onKind(kind) },
                             enabled = controlsEnabled,
                             label = { Text(label) },
                         )
@@ -76,7 +75,7 @@ internal fun SavedPeopleScreen(
                         "${it.total} ${if (it.total == 1u) singular else label}"
                     } ?: label,
                         style = MaterialTheme.typography.titleSmall, modifier = Modifier.fillMaxWidth())
-                    var sortMenu by remember(controlAction, controlsEnabled) { mutableStateOf(false) }
+                    var sortMenu by remember(state.savedKind, state.savedSort, controlsEnabled) { mutableStateOf(false) }
                     Box {
                         TextButton(onClick = { sortMenu = true }, enabled = controlsEnabled) {
                             Text(if (state.savedSort == SavedPersonSort.DATE) "Datum" else "Name")
@@ -84,21 +83,19 @@ internal fun SavedPeopleScreen(
                         DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
                             listOf(SavedPersonSort.DATE to "Datum", SavedPersonSort.NAME to "Name").forEach { (sort, text) ->
                                 DropdownMenuItem(text = { Text(text) }, enabled = controlsEnabled,
-                                    onClick = { sortMenu = false; onSort(controlAction, sort) })
+                                    onClick = { sortMenu = false; onSort(sort) })
                             }
                         }
                     }
-                    TextButton(onClick = { onRefresh(controlAction) }, enabled = controlsEnabled) { Text("Liste neu laden") }
+                    TextButton(onClick = onRefresh, enabled = controlsEnabled) { Text("Liste neu laden") }
                 }
-                val batchAction = page?.let { SavedStatusBatchAction(it, state.savedKind, state.savedSort, state.actionGeneration) }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { batchAction?.let(onCheckAll) }, enabled = enabled && batchAction != null) {
+                    OutlinedButton(onClick = onCheckAll, enabled = enabled && page != null) {
                         Text("Status aller gespeicherten Anzeigen prüfen")
                     }
                     val progress = state.savedStatusProgress
                     if (progress?.running == true) {
-                        val cancelAction = SavedStatusCancelAction(progress.attemptId, state.actionGeneration)
-                        TextButton(onClick = { onCancelCheck(cancelAction) }, enabled = !progress.cancelled) {
+                        TextButton(onClick = onCancelCheck, enabled = !progress.cancelled) {
                             Text(if (progress.cancelled) "Abbruch …" else "Abbrechen")
                         }
                     }
@@ -136,18 +133,14 @@ internal fun SavedPeopleScreen(
         scrollMemory.SaveableStateProvider(selection) {
             val listState = rememberLazyListState()
             var expanded by rememberSaveable { mutableStateOf(false) }
-            val pageAction = SavedPeoplePageAction(page, state.savedKind, state.savedSort, state.actionGeneration, false)
-            val recentAction = recent?.let {
-                SavedPeoplePageAction(it, state.savedKind, state.savedSort, state.actionGeneration, true)
-            }
             val canPage = page.hasMore && enabled && !state.savedLoadingMore && !state.savedRecentLoadingMore
-            LaunchedEffect(listState, pageAction, canPage, state.savedError) {
+            LaunchedEffect(listState, page, canPage, state.savedError) {
                 if (canPage && state.savedError == null) {
                     snapshotFlow {
                         val layout = listState.layoutInfo
                         nearDiscoveryEnd(layout.visibleItemsInfo.lastOrNull()?.index ?: -1, layout.totalItemsCount)
                     }.first { it }
-                    onLoadMore(pageAction)
+                    onLoadMore(false)
                 }
             }
             // Keep the list mounted during refresh to preserve root/tab scroll state.
@@ -166,7 +159,7 @@ internal fun SavedPeopleScreen(
                         Text("Neu & geändert", style = MaterialTheme.typography.titleMedium)
                     }
                     items(if (expanded) recent.rows else recent.rows.take(3), key = { it.personId }) { row ->
-                        SavedPersonCard(SavedPersonAction(row, state.savedKind, state.savedSort, state.actionGeneration),
+                        SavedPersonCard(row,
                             enabled, onProfile, onFavorite, onPreference, onCheckSingle)
                     }
                     if (recent.sectionTotal > 3u) item(key = "recent-toggle") {
@@ -175,7 +168,7 @@ internal fun SavedPeopleScreen(
                         }
                     }
                     if (expanded && recent.hasMore) item(key = "recent-more") {
-                        TextButton(onClick = { recentAction?.let(onLoadMore) },
+                        TextButton(onClick = { onLoadMore(true) },
                             enabled = enabled && !state.savedRecentLoadingMore && !state.savedLoadingMore) {
                             Text(if (state.savedRecentLoadingMore) "Lädt …" else "Weitere Änderungen")
                         }
@@ -185,12 +178,12 @@ internal fun SavedPeopleScreen(
                     }
                 }
                 items(page.rows, key = { it.personId }) { row ->
-                    SavedPersonCard(SavedPersonAction(row, state.savedKind, state.savedSort, state.actionGeneration),
+                    SavedPersonCard(row,
                         enabled, onProfile, onFavorite, onPreference, onCheckSingle)
                 }
                 if (state.savedLoadingMore) item { CircularProgressIndicator() }
                 else if (page.hasMore) item {
-                    TextButton(onClick = { onLoadMore(pageAction) }, enabled = canPage) { Text("Weitere Profile") }
+                    TextButton(onClick = { onLoadMore(false) }, enabled = canPage) { Text("Weitere Profile") }
                 }
             }
         }
@@ -215,17 +208,15 @@ internal fun savedPersonActivityLabels(row: SavedPersonRow): List<String> {
 
 @Composable
 private fun SavedPersonCard(
-    action: SavedPersonAction,
+    row: SavedPersonRow,
     enabled: Boolean,
-    onProfile: (SavedPersonAction) -> Unit,
-    onFavorite: (SavedPersonAction) -> Unit,
-    onPreference: (SavedPersonAction, Preference) -> Unit,
-    onCheckSingle: (SavedPersonAction) -> Unit,
+    onProfile: (SavedPersonRow) -> Unit,
+    onFavorite: (SavedPersonRow) -> Unit,
+    onPreference: (SavedPersonRow, Preference) -> Unit,
+    onCheckSingle: (SavedPersonRow) -> Unit,
 ) {
-    val row = action.row
     val card = row.card
-    // An open menu must not silently rebind to a newer person window or owner.
-    var menu by remember(action) { mutableStateOf(false) }
+    var menu by remember(row.personId) { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
         Row(
@@ -235,7 +226,7 @@ private fun SavedPersonCard(
         ) {
             Row(
                 Modifier.weight(1f).clickable(enabled = enabled && card != null) {
-                    if (card != null) onProfile(action)
+                    if (card != null) onProfile(row)
                 },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -261,7 +252,7 @@ private fun SavedPersonCard(
                 }
             }
             Column(horizontalAlignment = Alignment.End) {
-                IconButton(onClick = { onFavorite(action) }, enabled = enabled) {
+                IconButton(onClick = { onFavorite(row) }, enabled = enabled) {
                     Icon(if (row.favorite) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                         contentDescription = if (row.favorite) "Favorit entfernen" else "Favorit hinzufügen",
                         tint = if (row.favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -273,12 +264,12 @@ private fun SavedPersonCard(
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         if (card != null) DropdownMenuItem(
                             text = { Text("Status prüfen") },
-                            onClick = { menu = false; onCheckSingle(action) },
+                            onClick = { menu = false; onCheckSingle(row) },
                         )
                         listOf(Preference.LIKE to "Gefällt", Preference.DISLIKE to "Nein",
                             Preference.NONE to "Entscheidung entfernen").forEach { (target, title) ->
                             DropdownMenuItem(text = { Text(title) }, enabled = row.preference != target,
-                                onClick = { menu = false; onPreference(action, target) })
+                                onClick = { menu = false; onPreference(row, target) })
                         }
                     }
                 }

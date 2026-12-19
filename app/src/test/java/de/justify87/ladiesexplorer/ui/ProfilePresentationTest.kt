@@ -240,13 +240,13 @@ class ProfilePresentationTest {
         val deck = SwipeSession()
         val skip = SwipeStep(4, 1, presentation = presentationForDecision(saved, null, card))
         deck.visit(skip)
-        undoSwipeStep(skip, { _, _, _, _ -> error("skip must not write") }, { 1 }, deck::undo)
+        undoSwipeStep(skip, { _, _, _ -> error("skip must not write") }, { 1 }, deck::undo)
         assertEquals(saved, deck.restoredPresentation(state.cards.first()))
-        commitProfilePreference(token, Preference.LIKE, { _, _, _, _ -> Preference.NONE },
+        commitProfilePreference(token, Preference.LIKE, { _, _, _ -> Preference.NONE },
             deck::visit, presentationForDecision(saved, transient, card))
         assertEquals(saved, deck.last?.presentation)
         val detail = DetailIdentityToken(2, 4, 1, 12, 1, Preference.NONE, false, emptyList())
-        commitProfilePreference(detail, Preference.DISLIKE, { _, _, _, _ -> Preference.NONE },
+        commitProfilePreference(detail, Preference.DISLIKE, { _, _, _ -> Preference.NONE },
             { error("standalone must never visit") }, saved)
     }
 
@@ -257,9 +257,8 @@ class ProfilePresentationTest {
             "hero", 12, emptyList(), runId = 3)
         val deck = SwipeSession()
         var native = Preference.NONE
-        val write: suspend (Long, Long, Preference?, Preference) -> Preference = { listing, owner, expected, target ->
+        val write: suspend (Long, Preference?, Preference) -> Preference = { listing, expected, target ->
             assertEquals(4L, listing)
-            assertEquals(1L, owner)
             check(expected == native)
             val previous = native
             native = target
@@ -292,7 +291,7 @@ class ProfilePresentationTest {
         val position = SwipePresentation(4, 1, 11, "{}", "IMAGE:fixture", "hero", 12, emptyList())
         val step = SwipeStep(4, 1, presentation = position)
         deck.visit(step)
-        val noWrite: suspend (Long, Long, Preference?, Preference) -> Preference = { _, _, _, _ ->
+        val noWrite: suspend (Long, Preference?, Preference) -> Preference = { _, _, _ ->
             error("Skip must never write")
         }
         try {

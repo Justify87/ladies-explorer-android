@@ -10,16 +10,30 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.FileProvider
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import de.justify87.ladiesexplorer.ui.LadiesApp
 import de.justify87.ladiesexplorer.ui.LadiesTheme
-import de.justify87.ladiesexplorer.ui.MainViewModel
+import de.justify87.ladiesexplorer.ui.DiscoverViewModel
+import de.justify87.ladiesexplorer.ui.ProfileViewModel
+import de.justify87.ladiesexplorer.ui.SavedViewModel
+import de.justify87.ladiesexplorer.ui.SearchViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
-    private val viewModel: MainViewModel by viewModels()
+    private val discoverVm: DiscoverViewModel by viewModels()
+    private val searchVm: SearchViewModel by viewModels { shared { SearchViewModel(discoverVm.controller) } }
+    private val savedVm: SavedViewModel by viewModels { shared { SavedViewModel(discoverVm.controller) } }
+    private val profileVm: ProfileViewModel by viewModels { shared { ProfileViewModel(discoverVm.controller) } }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <VM : ViewModel> shared(make: () -> VM) = object : ViewModelProvider.Factory {
+        override fun <T : ViewModel> create(modelClass: Class<T>): T = make() as T
+    }
+    private val homeRepository by lazy { (application as LadiesApplication).homeRepository }
 
     private val saveDiagnostics = registerForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain")
@@ -28,7 +42,7 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch {
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
-                        val snapshot = viewModel.prepareDiagnosticSnapshot()
+                        val snapshot = homeRepository.prepareDiagnosticSnapshot()
                         try {
                             val output = contentResolver.openOutputStream(uri, "wt")
                                 ?: error("Die Zieldatei konnte nicht geöffnet werden.")
@@ -44,7 +58,7 @@ class MainActivity : ComponentActivity() {
                     onSuccess = { "Debug-Protokoll gespeichert." },
                     onFailure = { "Export fehlgeschlagen: ${it.message}" },
                 ))
-                viewModel.refresh()
+                homeRepository.refresh()
             }
         }
     }
@@ -56,7 +70,7 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch {
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
-                        val snapshot = viewModel.prepareHarSnapshot()
+                        val snapshot = homeRepository.prepareHarSnapshot()
                         try {
                             val output = contentResolver.openOutputStream(uri, "wt")
                                 ?: error("Die Zieldatei konnte nicht geöffnet werden.")
@@ -72,7 +86,7 @@ class MainActivity : ComponentActivity() {
                     onSuccess = { "HAR gespeichert." },
                     onFailure = { "HAR-Export fehlgeschlagen: ${it.message}" },
                 ))
-                viewModel.refresh()
+                homeRepository.refresh()
             }
         }
     }
@@ -90,7 +104,7 @@ class MainActivity : ComponentActivity() {
             val snapshot = runCatching { create() }
                 .getOrElse { failure ->
                     toast("Export fehlgeschlagen: ${failure.message}")
-                    viewModel.refresh()
+                    homeRepository.refresh()
                     return@launch
                 }
             try {
@@ -109,28 +123,32 @@ class MainActivity : ComponentActivity() {
                 snapshot.delete()
                 toast("Teilen fehlgeschlagen: ${failure.message}")
             }
-            viewModel.refresh()
+            homeRepository.refresh()
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Die Bereichs-ViewModels melden sich beim gemeinsamen Controller an und müssen vor der ersten Aktion existieren.
+        listOf<Any>(discoverVm, searchVm, savedVm, profileVm)
         setContent {
             LadiesTheme {
                 LadiesApp(
-                    viewModel = viewModel,
+                    discoverVm = discoverVm, searchVm = searchVm,
+                    savedVm = savedVm, profileVm = profileVm,
+                    homeRepository = homeRepository,
                     onSaveDiagnostics = {
                         saveDiagnostics.launch("ladies-debug-${System.currentTimeMillis()}.txt")
                     },
                     onShareDiagnostics = {
-                        shareSnapshot("Debug-Protokoll teilen", "text/plain", viewModel::prepareDiagnosticSnapshot)
+                        shareSnapshot("Debug-Protokoll teilen", "text/plain", homeRepository::prepareDiagnosticSnapshot)
                     },
                     onSaveHar = {
                         saveHar.launch("ladies-http-${System.currentTimeMillis()}.har")
                     },
                     onShareHar = {
-                        shareSnapshot("HAR teilen", "application/json", viewModel::prepareHarSnapshot)
+                        shareSnapshot("HAR teilen", "application/json", homeRepository::prepareHarSnapshot)
                     },
                 )
             }

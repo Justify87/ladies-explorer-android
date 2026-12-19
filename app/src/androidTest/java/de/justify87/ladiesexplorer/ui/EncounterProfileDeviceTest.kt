@@ -56,7 +56,7 @@ class EncounterProfileDeviceTest {
             { PersonDetail(emptyList(), 0u, 0u, 0u, 0u) },
             { _, _, _ -> emptyList() },
         )
-        val notes = NoteEditorActions({ _, _ -> }, { _, _ -> }, { _, _, _ -> }, { _, _ -> }, { _, _ -> })
+        val notes = NoteEditorActions({ _, _ -> }, { _, _, _ -> })
         var pxPerDp = 1f
         rule.setContent {
             pxPerDp = LocalDensity.current.density

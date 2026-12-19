@@ -339,10 +339,9 @@ private fun SectionToggle(
 
 
 internal fun noteSectionHint(note: NoteEditorState): String? = when {
-    note.draft?.conflict == true -> "Notizkonflikt"
     note.error != null -> note.error
     note.loading -> "Notiz wird geladen"
-    note.draft?.dirty == true -> "Ungespeicherter Entwurf"
+    note.draft?.dirty == true -> "Wird gespeichert"
     else -> null
 }
 
@@ -630,27 +629,10 @@ private fun NotesPanel(
         val loading = demand.status != ProfileNoteDemand.Status.Settled || state.loading
         val editable = !busy && !loading && state.canEdit()
         if (draft != null) {
-            OutlinedTextField(draft.text, { actions.edit(owner, it) },
+            OutlinedTextField(draft.text, { actions.edit(listingId, owner, it) },
                 modifier = Modifier.fillMaxWidth(), label = { Text("Notiz") },
-                minLines = 4, enabled = editable, shape = MaterialTheme.shapes.small)
-            Text("Entwurf bleibt beim Profilwechsel erhalten. Erst Speichern schreibt in die Datenbank.",
-                style = MaterialTheme.typography.bodySmall)
-            if (draft.conflict) {
-                Text("Die gespeicherte Notiz hat sich geändert.", color = MaterialTheme.colorScheme.error)
-                SelectionContainer { Text("Gespeichert: ${draft.observed ?: "Keine Notiz"}") }
-                TextButton(onClick = { actions.useStored(owner, draft) }, enabled = editable) {
-                    Text("Gespeicherten Text übernehmen")
-                }
-                TextButton(onClick = { actions.keepDraft(owner, draft) }, enabled = editable) {
-                    Text("Eigenen Entwurf behalten")
-                }
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(ShellMetrics.small), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Button(modifier = Modifier.heightIn(min = 48.dp), onClick = { actions.save(listingId, owner, draft) },
-                    enabled = editable && state.canSave(draft)) { Text("Speichern") }
-                TextButton(modifier = Modifier.heightIn(min = 48.dp), onClick = { actions.useStored(owner, draft) },
-                    enabled = !busy && !loading && state.canDiscard(draft)) { Text("Verwerfen") }
-            }
+                minLines = 4, enabled = editable, shape = MaterialTheme.shapes.small,
+                supportingText = { Text(if (draft.dirty) "Wird gespeichert …" else "Automatisch gespeichert") })
         }
         if (loading || busy && draft != null) LinearProgressIndicator(Modifier.fillMaxWidth())
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -666,9 +648,8 @@ private fun ComparisonDialog(panels: ProfilePanels, active: Boolean) {
     LaunchedEffect(panels, active) { if (!active) panels.closeComparison() }
     if (!active) return
     if (!panels.comparing && panels.comparison == null && panels.comparisonError == null) return
-    val generation = panels.comparisonGeneration
     AlertDialog(
-        onDismissRequest = { panels.dismissComparison(generation) },
+        onDismissRequest = { panels.closeComparison() },
         title = { Text("Snapshot-Vergleich") },
         text = {
             androidx.compose.foundation.lazy.LazyColumn(verticalArrangement = Arrangement.spacedBy(ShellMetrics.inset)) {
@@ -685,7 +666,7 @@ private fun ComparisonDialog(panels: ProfilePanels, active: Boolean) {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { panels.dismissComparison(generation) }) { Text("Schließen") } },
+        confirmButton = { TextButton(onClick = { panels.closeComparison() }) { Text("Schließen") } },
     )
 }
 
@@ -783,7 +764,7 @@ private fun ProfileFlowRows.profileContent(
     withSection(ProfileSection.Notes) {
         item(key = "notes-toggle", read = ProfileRowRead.Note.takeIf { sections.expanded(ProfileSection.Notes) }) {
             SectionToggle(ProfileSection.Notes, sections, noteSectionHint(note),
-                hintError = note.error != null || note.draft?.conflict == true)
+                hintError = note.error != null)
         }
         if (sections.expanded(ProfileSection.Notes)) item(key = "profile-notes", read = ProfileRowRead.Note) {
             NotesPanel(profile.listingId, identity.personId, note, noteActions, actionsBusy, noteDemand, onRetryNote)
@@ -889,11 +870,10 @@ private fun FactsStatus(panels: ProfilePanels, busy: Boolean, isCurrent: () -> B
     if (error == null) CircularProgressIndicator(Modifier.size(24.dp))
     else {
         Text(error, color = MaterialTheme.colorScheme.error)
-        val generation = panels.factsGeneration
         TextButton(enabled = !busy, onClick = {
-            if (isCurrent() && panels.factsGeneration == generation && panels.factsError != null) {
+            if (isCurrent() && panels.factsError != null) {
                 onRetry()
-                panels.retryFacts(generation)
+                panels.retryFacts()
             }
         }) { Text("Neu laden") }
     }
@@ -905,7 +885,6 @@ private fun DetailStatus(panels: ProfilePanels, busy: Boolean, isCurrent: () -> 
     if (error == null) CircularProgressIndicator(Modifier.size(24.dp))
     else {
         Text(error, color = MaterialTheme.colorScheme.error)
-        val generation = panels.detailGeneration
-        TextButton(enabled = !busy, onClick = { if (isCurrent()) panels.retryDetail(generation) }) { Text("Neu laden") }
+        TextButton(enabled = !busy, onClick = { if (isCurrent()) panels.retryDetail() }) { Text("Neu laden") }
     }
 }

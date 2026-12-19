@@ -7,45 +7,15 @@ import de.justify87.ladiesexplorer.core.GlobalResultVisibility
 import de.justify87.ladiesexplorer.core.Preference
 import de.justify87.ladiesexplorer.core.SavedPeopleWindow
 import de.justify87.ladiesexplorer.core.MapOverview
-import de.justify87.ladiesexplorer.core.MapProfile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
 
 enum class ProfileActionSurface { NONE, GRID, SAVED, SEARCH, SAVED_RESULTS, MAP, SETTINGS }
 
-internal data class SettingsReplayAction(val generation: Long, val deck: SwipeDeckToken, val expected: Boolean)
-
-internal fun DiscoverUiState.settingsReplayAction() =
-    SettingsReplayAction(actionGeneration, deckToken(), replayLikes)
-
-internal fun settingsReplayMatches(
-    discovery: DiscoverUiState, search: SearchUiState, action: SettingsReplayAction,
-): Boolean =
-    discovery.actionSurface == ProfileActionSurface.SETTINGS &&
-        discovery.actionGeneration == action.generation &&
-        discovery.replayLikes == action.expected &&
-        !search.profileOpen && !search.actionBusy &&
-        currentSwipeDeck(discovery, search.loading, action.deck)
-
-internal data class SettingsVisibilityAction(
-    val generation: Long,
-    val deck: SwipeDeckToken,
-    val expected: GlobalResultVisibility,
-)
-
-internal fun DiscoverUiState.settingsVisibilityAction() =
-    SettingsVisibilityAction(actionGeneration, deckToken(), globalVisibility)
-
-internal fun settingsVisibilityMatches(
-    discovery: DiscoverUiState, search: SearchUiState, action: SettingsVisibilityAction,
-): Boolean =
-    discovery.actionSurface == ProfileActionSurface.SETTINGS &&
-        discovery.settingsVisibilityAction() == action &&
-        !search.profileOpen && !search.actionBusy &&
-        currentSwipeDeck(discovery, search.loading, action.deck)
-
-internal data class MapControlAction(val rendered: MapUiState, val generation: Long)
+/** No discovery, search or profile operation blocks a user action. */
+internal fun discoveryIdle(discovery: DiscoverUiState, search: SearchUiState): Boolean =
+    !discovery.busy && !discovery.loading && !search.loading && !search.actionBusy && !search.profileOpen
 
 data class MapMembership(val runId: Long?, val cards: List<DiscoveryCard>) {
     val listingIds get() = cards.map { it.listingId }
@@ -69,68 +39,8 @@ internal fun currentMapMembership(discovery: DiscoverUiState, search: SearchUiSt
 internal fun MapUiState.needsLocationPreparation(): Boolean =
     !loading && !resolving && (overview == null || overview.pendingLocations > 0u || error != null)
 
-internal fun mapCancelMatches(
-    map: MapUiState, discovery: DiscoverUiState, search: SearchUiState,
-    action: MapControlAction,
-): Boolean =
-    discovery.actionSurface == ProfileActionSurface.MAP &&
-        discovery.actionGeneration == action.generation && !search.profileOpen &&
-        map == action.rendered && map.resolving && !map.cancelling
-
-internal data class MapProfileOpenAction(
-    val overview: MapOverview,
-    val profile: MapProfile,
-    val generation: Long,
-)
-
-internal fun mapProfileOpenMatches(
-    map: MapUiState, discovery: DiscoverUiState, search: SearchUiState, action: MapProfileOpenAction,
-): Boolean =
-    discovery.actionSurface == ProfileActionSurface.MAP &&
-        discovery.actionGeneration == action.generation &&
-        !discovery.busy && !discovery.loading && !map.loading &&
-        !search.loading && !search.actionBusy && !search.profileOpen &&
-        map.membership != null && map.membership == currentMapMembership(discovery, search) &&
-        map.overview === action.overview &&
-        action.overview.profiles.any { it == action.profile } &&
-        map.membership.cards.any {
-            it.listingId == action.profile.listingId && it.personId == action.profile.personId &&
-                it.favorite == action.profile.favorite
-        }
-
-/** Never reinterpret a stale click using a freshly projected card. */
-internal data class GridLikeAction(
-    val card: DiscoveryCard,
-    val runId: Long?,
-    val generation: Long,
-)
-
-internal fun gridActionMatches(discovery: DiscoverUiState, search: SearchUiState, action: GridLikeAction): Boolean =
-    discovery.actionSurface == ProfileActionSurface.GRID &&
-        discovery.actionGeneration == action.generation &&
-        !discovery.busy && !discovery.loading && !search.loading && !search.actionBusy && !search.profileOpen &&
-        discovery.activeRunId == action.runId && search.response?.searchRunId == action.runId &&
-        discoveryMembership(discovery, search).firstOrNull { it.listingId == action.card.listingId } == action.card
-
-internal data class GridRefreshAction(val runId: Long?, val generation: Long)
-
-internal fun gridRefreshMatches(discovery: DiscoverUiState, search: SearchUiState, action: GridRefreshAction): Boolean =
-    discovery.actionSurface == ProfileActionSurface.GRID &&
-        discovery.actionGeneration == action.generation &&
-        search.response?.searchRunId == action.runId &&
-        !discovery.busy && !discovery.loading && !search.loading && !search.actionBusy && !search.profileOpen
-
-internal data class GridPageAction(val cursor: DiscoveryCursor, val generation: Long)
-
-internal fun localDiscoveryPageMatches(discovery: DiscoverUiState, search: SearchUiState, cursor: DiscoveryCursor): Boolean =
-    discovery.activeRunId == null && search.response == null && discovery.nextCursor == cursor &&
-        !discovery.loading && !discovery.loadingMore && !discovery.busy &&
-        !search.loading && !search.actionBusy && !search.profileOpen
-
-internal fun gridPageMatches(discovery: DiscoverUiState, search: SearchUiState, action: GridPageAction): Boolean =
-    discovery.actionSurface == ProfileActionSurface.GRID &&
-        discovery.actionGeneration == action.generation &&
-        localDiscoveryPageMatches(discovery, search, action.cursor)
+internal fun mapProfileOpenable(map: MapUiState, discovery: DiscoverUiState, search: SearchUiState): Boolean =
+    !map.loading && discoveryIdle(discovery, search)
 
 /** Traversal never owns result membership. */
 internal fun discoveryMembership(discovery: DiscoverUiState, search: SearchUiState): List<DiscoveryCard> =
@@ -157,14 +67,6 @@ data class GridUndoReceipt(
 ) {
     internal fun step() = SwipeStep(listingId, ownerId, before, after)
 }
-
-internal data class GridUndoAction(val receipt: GridUndoReceipt, val generation: Long)
-
-internal fun gridUndoMatches(discovery: DiscoverUiState, search: SearchUiState, action: GridUndoAction): Boolean =
-    discovery.actionSurface == ProfileActionSurface.GRID &&
-        discovery.actionGeneration == action.generation && discovery.gridUndo == action.receipt &&
-        discovery.activeRunId == action.receipt.runId && search.response?.searchRunId == action.receipt.runId &&
-        !discovery.busy && !discovery.loading && !search.loading && !search.actionBusy && !search.profileOpen
 
 internal fun gridAnchorKey(key: Any): String = if (key is Long) "listing/$key" else key.toString()
 
@@ -292,7 +194,7 @@ internal class DiscoveryProjectionPublisher(
                 swipeRestore = restore,
                 activeRunId = projection.runId,
                 nextCursor = projection.page.nextCursor,
-                loadingMore = false, error = null, actionGeneration = it.actionGeneration + 1,
+                loadingMore = false, error = null,
             )
         }
     }
@@ -308,7 +210,6 @@ internal class DiscoveryProjectionPublisher(
                     _searchUiState.update { it.copy(activeCards = emptyList(), activeProjectionPending = false,
                         activeProjectionError = if (it.response != null) failure.message ?: "Lokale Ergebnisse konnten nicht geladen werden." else null) }
                     _discoverState.update { it.copy(cards = emptyList(), localCards = emptyList(), nextCursor = null,
-                        actionGeneration = it.actionGeneration + 1,
                         error = failure.message ?: "Entdecken fehlgeschlagen") }
                 },
             )
@@ -316,10 +217,9 @@ internal class DiscoveryProjectionPublisher(
         publishSecond = { result ->
             if (epoch == currentEpoch()) result.fold(
                 onSuccess = { page -> _discoverState.update { it.copy(savedPage = page.regular,
-                    savedRecent = page.recent, savedError = null, actionGeneration = it.actionGeneration + 1) } },
+                    savedRecent = page.recent, savedError = null) } },
                 onFailure = { failure -> _discoverState.update { it.copy(savedPage = null, savedRecent = null,
-                    savedError = failure.message ?: "Gespeicherte Personen konnten nicht geladen werden",
-                    actionGeneration = it.actionGeneration + 1) } },
+                    savedError = failure.message ?: "Gespeicherte Personen konnten nicht geladen werden") } },
             )
         },
     )
