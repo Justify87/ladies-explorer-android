@@ -57,6 +57,7 @@ class DiscoveryController(
             { refreshDiscoveryAfter(null, background = swipeVisible) }, map::ensure)
     }
 
+    @JvmName("applySwipeVisible")
     internal fun setSwipeVisible(visible: Boolean) {
         if (swipeVisible == visible) return
         swipeVisible = visible
