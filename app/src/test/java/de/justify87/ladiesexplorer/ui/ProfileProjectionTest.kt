@@ -50,7 +50,7 @@ class ProfileProjectionTest {
             {
                 beforeRead()
                 if (failDiscovery) error("grid read failed")
-                DiscoveryProjection(null, emptyList(), DiscoveryPage(listOf(fixtureCard(7L)), null))
+                DiscoveryProjection(null, emptyList(), DiscoveryPage(listOf(fixtureCard(7L)), null), state.value.visibility)
             },
             { if (failSaved) error("saved read failed"); SavedPeopleWindow(page, null) },
         )
@@ -76,7 +76,7 @@ class ProfileProjectionTest {
         search.value = search.value.acceptRun(run, listOf(fixtureCard(1L)))
         val activePublisher = DiscoveryProjectionPublisher(search, state, SwipeSession(), { epoch },
             { error("active run must not alter local window") },
-            { DiscoveryProjection(3L, listOf(fixtureCard(7L)), DiscoveryPage(listOf(fixtureCard(7L)), null)) },
+            { DiscoveryProjection(3L, listOf(fixtureCard(7L)), DiscoveryPage(listOf(fixtureCard(7L)), null), state.value.visibility) },
             { error("saved read failed") },
         )
         assertFalse(activePublisher.project(1L))
@@ -109,7 +109,7 @@ class ProfileProjectionTest {
         val publisher = DiscoveryProjectionPublisher(search, state, SwipeSession(), { 1L }, {},
             {
                 assertFalse("Background refresh must not show foreground loading", state.value.loading)
-                DiscoveryProjection(null, emptyList(), DiscoveryPage(rows, null))
+                DiscoveryProjection(null, emptyList(), DiscoveryPage(rows, null), state.value.visibility)
             },
             { SavedPeopleWindow(page, null) })
         assertTrue(publisher.project(1L, background = true))
