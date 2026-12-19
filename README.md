@@ -80,7 +80,7 @@ python3 tools/check_architecture.py
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug -Pladies.abis=arm64-v8a --stacktrace --continue --profile
 ```
 
-Die CI prüft die in [ARCHITECTURE.md](.project/ARCHITECTURE.md#10-automatisierte-architekturverträge) beschriebenen Architekturverträge im bestehenden Core-Job und am tatsächlich erzeugten ARM64-Debug-APK vor dem Upload. Lokal nach dem Build: `python3 tools/check_architecture.py --apk app/build/outputs/apk/debug/app-debug.apk --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" --aapt2 /pfad/zum/sdk/build-tools/version/aapt2`. Prüfgrenzen und konkrete Regeln stehen im verlinkten Architekturvertrag.
+Die CI prüft die in [ARCHITECTURE.md](.project/ARCHITECTURE.md#10-automatisierte-architekturverträge) beschriebenen Architekturverträge im bestehenden Core-Job und am tatsächlich erzeugten ARM64-Debug-APK vor dem Upload. Lokal nach dem Build: `python3 tools/check_architecture.py --apk app/build/outputs/apk/debug/app-debug.apk --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"`. Prüfgrenzen und konkrete Regeln stehen im verlinkten Architekturvertrag.
 
 Eine grüne CI beweist keine funktionierende reale Website-Suche oder native Geräte-UX. Geräteprüfaufgaben werden nach der [Geräte-Merge-Regel](.project/WORKFLOWS.md#1-pr--und-branch-lebenszyklus) abgeschlossen; nach Installation unter Einstellungen Datenbankstatus (Schema v3) kontrollieren.
 

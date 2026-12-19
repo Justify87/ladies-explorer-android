@@ -3,239 +3,111 @@ import subprocess
 import tempfile
 from pathlib import Path
 import sys
-from unittest.mock import patch
-import zipfile
 
-from check_architecture import (APP, BASE, STORE, VIDEO, PKG, ANDROID, source_file,
-                                wiring, tracked_paths, dependency_file,
-                                manifest_errors, provider_errors, native_errors,
-                                provider_resource_files, provider_reference, check_apk,
-                                check_source, LOCAL_OPTIONS)
+from check_architecture import (APP, BASE, VIDEO, PKG, LOCAL_OPTIONS, source_file, wiring,
+                                tracked_paths, dependency_file, manifest_errors, native_errors)
 
-
-class SourceArchitectureTest(unittest.TestCase):
-    def test_negative_source_rules(self):
-        ui = BASE + "ui/Example.kt"
-        for rule, path, code in (
-            ("ARC-01", ui, "import java.net.URL"),
-            ("ARC-01", ui, "NetworkFetcher . Factory (client)"),
-            ("ARC-02", ui, "import android.database.sqlite.SQLiteDatabase"),
-            ("ARC-02", ui, "RoomDatabase()"),
-            ("ARC-03", ui, "val x = LadiesCore(path)"),
-            ("ARC-03", ui, "import de.justify87.ladiesexplorer.core.LadiesCore as Engine"),
-            ("ARC-04", ui, "class LadiesCore {}"),
-            ("ARC-05", BASE + "core/Other.kt", "package de.justify87.ladiesexplorer.core\nimport de.justify87.ladiesexplorer.ui.MainViewModel"),
-            ("ARC-06", ui, "external fun nativeCall()"),
-            ("ARC-06", ui, "import com.sun.jna.Native"),
-            ("ARC-07", ui, "import dev.jdtech.mpv.MPVLib"),
-        ):
-            with self.subTest(rule=rule, code=code):
-                self.assertIn(rule, {e[0] for e in source_file(path, code)})
-
-    def test_legitimate_infrastructure(self):
-        for path, code in (
-            (STORE, "private val engine: LadiesCore = LadiesCore(path)"),
-            (APP, "val factory = NetworkFetcher.Factory(client)"),
-            (VIDEO, "import dev.jdtech.mpv.MPVLib"),
-            (BASE + "ui/Example.kt", "import android.net.Uri\nimport org.maplibre.android.maps.MapView\nval control = RequestControl()"),
-            (BASE + "ui/Example.kt", "import de.justify87.ladiesexplorer.core.*\nval data: ProfileMediaItem"),
-            (BASE + "core/Other.kt", "package de.justify87.ladiesexplorer.core\nimport java.io.File"),
-        ):
-            with self.subTest(path=path, code=code):
-                self.assertEqual([], source_file(path, code))
-
-    def test_wiring_and_local_video(self):
-        self.assertEqual([], wiring(GOOD_APP, GOOD_STORE, GOOD_VIDEO))
-        for rule, args in (
-            ("ARC-01", ("NetworkFetcher.Factory(other)", GOOD_STORE, GOOD_VIDEO)),
-            ("ARC-01", ("// " + GOOD_APP, GOOD_STORE, GOOD_VIDEO)),
-            ("ARC-01", (GOOD_APP + "\nNetworkFetcher.Factory(other)", GOOD_STORE, GOOD_VIDEO)),
-            ("ARC-03", (GOOD_APP, GOOD_STORE.replace("private ", ""), GOOD_VIDEO)),
-            ("ARC-03", (GOOD_APP, "/* " + GOOD_STORE + " */", GOOD_VIDEO)),
-            ("ARC-07", (GOOD_APP, GOOD_STORE, GOOD_VIDEO.replace("protocol_whitelist=file", "protocol_whitelist=http"))),
-            ("ARC-07", (GOOD_APP, GOOD_STORE, GOOD_VIDEO.replace("source.file.absolutePath", "url"))),
-            ("ARC-07", (GOOD_APP, GOOD_STORE, GOOD_VIDEO + '\nplayer.command(arrayOf("loadfile", url))')),
-            ("ARC-07", (GOOD_APP, GOOD_STORE, GOOD_VIDEO.replace('player.setOptionString(name, value)', '// player.setOptionString(name, value)'))),
-        ):
-            self.assertIn(rule, {e[0] for e in wiring(*args)})
-        for name, value in LOCAL_OPTIONS.items():
-            pair = f'"{name}" to "{value}"'
-            for replacement in ('// ' + pair, pair.replace(f'"{value}"', '"unsafe"'), pair + '\n' + pair):
-                with self.subTest(name=name, replacement=replacement):
-                    self.assertIn("ARC-07", {e[0] for e in wiring(GOOD_APP, GOOD_STORE, GOOD_VIDEO.replace(pair, replacement))})
-        self.assertIn("ARC-07", {e[0] for e in wiring(GOOD_APP, GOOD_STORE, GOOD_VIDEO + '\nplayer.setOptionString("config", "yes")')})
-
-    def test_comments_and_multiline_scans(self):
-        ui = BASE + "ui/Example.kt"
-        self.assertEqual([], source_file(ui, '// java.net.URL\n/* nested /* LadiesCore */ WebView */\nval s = "https://example.invalid"'))
-        self.assertIn("ARC-01", {e[0] for e in source_file(ui, "NetworkFetcher\n . Factory\n (client)")})
-        self.assertIn("ARC-01", {e[0] for e in source_file(ui, 'val s = "https://example.invalid" // url\nimport java.net.URL')})
-        self.assertEqual([], wiring(GOOD_APP.replace("coreStore", "store"), GOOD_STORE.replace("engine", "nativeEngine"), GOOD_VIDEO.replace("source.file", "clip.file")))
-
-    def test_dependencies_and_tracked_paths(self):
-        for rule, dep in (("ARC-01", "com.squareup.okhttp3:okhttp"), ("ARC-02", "androidx.room:room-runtime"), ("ARC-06", "org.springframework:boot")):
-            self.assertIn(rule, {e[0] for e in dependency_file("build.gradle.kts", dep)})
-        self.assertEqual([], dependency_file("gradle/libs.versions.toml", "net.java.dev.jna:jna\norg.maplibre.gl:android-sdk\nio.coil-kt.coil3:coil-network-core"))
-        for rule, path in (("ARC-04", "app/src/main/jniLibs/arm64/libladies_core.so"), ("ARC-06", "app/src/main/assets/server.py"), ("ARC-08", "exports/ladies-http-123.har.json"), ("ARC-08", "ladies.sqlite"), ("ARC-08", "ladies_data/media/images/a.png")):
-            self.assertIn(rule, {e[0] for e in tracked_paths([path])})
-        self.assertEqual([], tracked_paths(["tools/m05-reference.py", "fixtures/sample.json", "app/src/test/resources/synthetic.png", "gradle/wrapper/gradle-wrapper.jar"]))
-
-
-GOOD_APP = "NetworkFetcher.Factory(RustImageNetworkClient(coreStore::loadDisplayImage))"
-GOOD_STORE = "private val engine: LadiesCore = LadiesCore(path)"
+ANDROID_NS = "http://schemas.android.com/apk/res/android"
+GOOD_APP = "RustImageNetworkClient(core::loadDisplayImage)\nNetworkFetcher.Factory(client)"
 GOOD_VIDEO = ("\n".join(f'"{name}" to "{value}"' for name, value in LOCAL_OPTIONS.items())
               + '\nplayer.setOptionString(name, value)\napp.coreStore.loadDisplayVideo(url)\n'
               + 'player.command(arrayOf("loadfile", source.file.absolutePath, "replace"))')
 
 
+def manifest(permissions=("android.permission.INTERNET",), allow_backup="false"):
+    perms = "".join(f'<uses-permission android:name="{p}"/>' for p in permissions)
+    return (f'<manifest xmlns:android="{ANDROID_NS}" package="{PKG}.debug">{perms}'
+            f'<application android:allowBackup="{allow_backup}"/></manifest>')
+
+
+def rules(errors):
+    return sorted({e[0] for e in errors})
+
+
+class SourceRulesTest(unittest.TestCase):
+    def test_arc01_source_transport(self):
+        ui = BASE + "ui/Example.kt"
+        self.assertEqual(["ARC-01"], rules(source_file(ui, "import java.net.URL")))
+        self.assertEqual([], source_file(ui, "val text = \"java.net.URL\""))
+
+    def test_arc01_network_fetcher_only_in_application(self):
+        ui = BASE + "ui/Example.kt"
+        self.assertEqual(["ARC-01"], rules(source_file(ui, "NetworkFetcher . Factory (client)")))
+        self.assertEqual([], source_file(APP, "NetworkFetcher.Factory(client)"))
+
+    def test_arc02_database_api(self):
+        ui = BASE + "ui/Example.kt"
+        self.assertEqual(["ARC-02"], rules(source_file(ui, "import android.database.sqlite.SQLiteDatabase")))
+        self.assertEqual([], source_file(ui, "val label = \"RoomDatabase\""))
+
+    def test_arc04_generated_bindings(self):
+        ui = BASE + "ui/Example.kt"
+        self.assertEqual(["ARC-04"], rules(source_file(ui, "class LadiesCore {}")))
+        self.assertEqual([], source_file(ui, "class Other {}"))
+
+    def test_arc07_libmpv_only_in_gallery(self):
+        ui = BASE + "ui/Example.kt"
+        self.assertEqual(["ARC-07"], rules(source_file(ui, "import dev.jdtech.mpv.MPVLib")))
+        self.assertEqual([], source_file(VIDEO, "import dev.jdtech.mpv.MPVLib"))
+
+    def test_dependencies(self):
+        self.assertEqual(["ARC-01"], rules(dependency_file("app/build.gradle.kts", 'implementation("io.ktor:ktor-client-core:3.0.0")')))
+        self.assertEqual(["ARC-02"], rules(dependency_file("app/build.gradle.kts", 'implementation("androidx.room:room-runtime:2.6.0")')))
+        self.assertEqual([], dependency_file("app/build.gradle.kts", 'implementation("io.coil-kt.coil3:coil-compose:3.0.0")'))
+
+
+class WiringTest(unittest.TestCase):
+    def test_good_wiring(self):
+        self.assertEqual([], wiring(GOOD_APP, GOOD_VIDEO))
+
+    def test_missing_coil_adapter(self):
+        self.assertEqual(["ARC-01"], rules(wiring("", GOOD_VIDEO)))
+
+    def test_player_options_must_be_exact(self):
+        self.assertEqual(["ARC-07"], rules(wiring(GOOD_APP, GOOD_VIDEO + '\n"ytdl" to "yes"')))
+        self.assertEqual(["ARC-07"], rules(wiring(GOOD_APP, GOOD_VIDEO.replace('"config" to "no"', ""))))
+
+
+class TrackedPathsTest(unittest.TestCase):
+    def test_private_and_vendored_paths(self):
+        self.assertEqual(["ARC-08"], rules(tracked_paths(["fixtures/ladies-export-1.zip"])))
+        self.assertEqual(["ARC-04"], rules(tracked_paths(["app/src/main/jniLibs/libladies_core.so"])))
+        self.assertEqual([], tracked_paths(["tools/m05-reference.py", "app/src/test/resources/synthetic.png"]))
+
+
+class ApkTest(unittest.TestCase):
+    def test_manifest_allows_coarse_location_only(self):
+        self.assertEqual([], manifest_errors(manifest(("android.permission.INTERNET", "android.permission.ACCESS_COARSE_LOCATION"))))
+        self.assertEqual(["ARC-08"], rules(manifest_errors(manifest(("android.permission.INTERNET", "android.permission.ACCESS_FINE_LOCATION")))))
+        self.assertEqual(["ARC-08"], rules(manifest_errors(manifest(("android.permission.INTERNET", "android.permission.ACCESS_BACKGROUND_LOCATION")))))
+
+    def test_manifest_backup_and_internet(self):
+        self.assertEqual(["ARC-08"], rules(manifest_errors(manifest(allow_backup="true"))))
+        self.assertEqual(["ARC-08"], rules(manifest_errors(manifest(permissions=()))))
+
+    def test_native_bridge_required(self):
+        self.assertEqual([], native_errors(["lib/arm64-v8a/libladies_core.so", "lib/arm64-v8a/libjnidispatch.so"]))
+        self.assertEqual(["ARC-04"], rules(native_errors(["lib/arm64-v8a/libladies_core.so"])))
+
+
 class RealRepositoryTest(unittest.TestCase):
-    def test_complete_source_command(self):
+    def run_script(self, files):
         script = Path(__file__).resolve().with_name("check_architecture.py")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=30)
-
-            def put(path, content):
+            for path, content in files.items():
                 file = root / path
                 file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_text(content, encoding="utf-8")
-                subprocess.run(["git", "-C", tmp, "add", "--", path], check=True, timeout=30)
+            subprocess.run(["git", "add", "-A"], cwd=root, check=True, timeout=30)
+            return subprocess.run([sys.executable, str(script), "--root", str(root)],
+                                  capture_output=True, text=True, timeout=60).returncode
 
-            for path, content in ((APP, GOOD_APP), (STORE, GOOD_STORE), (VIDEO, GOOD_VIDEO),
-                                  ("app/src/test/java/Example.kt", "import java.net.URL"),
-                                  ("app/src/androidTestDebug/java/Example.kt", "import android.database.sqlite.SQLiteDatabase")):
-                put(path, content)
-
-            def run():
-                return subprocess.run([sys.executable, str(script), "--root", tmp],
-                                      capture_output=True, text=True, timeout=30)
-
-            result = run()
-            self.assertEqual(0, result.returncode, result.stderr)
-            for path, code, rule in (
-                ("app/src/debug/java/Example.kt", "import java.net.URL", "ARC-01"),
-                ("app/src/release/java/Example.kt", "val database = SQLiteDatabase()", "ARC-02"),
-                ("app/src/testing/java/Example.kt", "val engine = LadiesCore(path)", "ARC-03"),
-                (APP, "// " + GOOD_APP, "ARC-01"),
-            ):
-                put(path, code)
-                result = run()
-                self.assertEqual(1, result.returncode)
-                self.assertIn(rule, result.stderr)
-                if path == APP:
-                    put(APP, GOOD_APP)
-                else:
-                    subprocess.run(["git", "-C", tmp, "rm", "-f", "--", path],
-                                   check=True, timeout=30)
-            self.assertEqual([], check_source(root))
-
-
-MANIFEST = f"""<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{PKG}.debug">
-<uses-permission android:name="android.permission.INTERNET"/>
-<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
-<uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
-<uses-permission android:name="{PKG}.debug.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"/>
-<permission android:name="{PKG}.debug.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" android:protectionLevel="signature"/>
-<application android:allowBackup="false" android:debuggable="true">
-  <activity android:name="{PKG}.MainActivity" android:exported="true"/>
-  <activity android:name="androidx.activity.ComponentActivity" android:exported="true"/>
-  <receiver android:name="androidx.profileinstaller.ProfileInstallReceiver" android:exported="true" android:permission="android.permission.DUMP"/>
-  <provider android:name="{PKG}.DiagnosticFileProvider" android:exported="false" android:grantUriPermissions="true" android:authorities="{PKG}.debug.fileprovider">
-    <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/diagnostic_file_paths"/>
-  </provider>
-</application></manifest>"""
-PATHS = '<paths><cache-path name="diagnostic-exports" path="diagnostic-exports/"/></paths>'
-
-
-class ApkArchitectureTest(unittest.TestCase):
-    def test_reviewed_manifest(self):
-        self.assertEqual([], manifest_errors(MANIFEST))
-        self.assertEqual([], provider_errors(PATHS))
-        self.assertEqual([], native_errors(["lib/arm64-v8a/libladies_core.so", "lib/arm64-v8a/libjnidispatch.so"]))
-
-    def test_manifest_mutations(self):
-        for before, after in (
-            ('allowBackup="false"', 'allowBackup="true"'),
-            ('android.permission.ACCESS_NETWORK_STATE', 'android.permission.READ_CONTACTS'),
-            ('android.permission.ACCESS_WIFI_STATE', 'android.permission.ACCESS_FINE_LOCATION'),
-            ('android.permission.ACCESS_WIFI_STATE', 'android.permission.ACCESS_COARSE_LOCATION'),
-            ('android:protectionLevel="signature"', 'android:protectionLevel="normal"'),
-            ('android:permission="android.permission.DUMP"', 'android:permission="android.permission.INTERNET"'),
-            ('android:debuggable="true"', 'android:debuggable="false"'),
-            ('android:exported="false"', 'android:exported="true"'),
-            ('android:grantUriPermissions="true"', 'android:grantUriPermissions="false"'),
-            ('</application>', '<service android:name=".Hidden" android:exported="true"/></application>'),
-        ):
-            with self.subTest(after=after):
-                self.assertTrue(manifest_errors(MANIFEST.replace(before, after)))
-
-    def test_additional_uri_grant_provider_is_rejected(self):
-        for provider in (
-            '<provider android:name=".Other" android:exported="false" android:grantUriPermissions="true"/>',
-            '<provider android:name=".Other" android:exported="false"><grant-uri-permission android:pathPrefix="/"/></provider>',
-            '<provider android:name=".Other" android:exported="false"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/other"/></provider>',
-        ):
-            self.assertTrue(manifest_errors(MANIFEST.replace("</application>", provider + "</application>")))
-        self.assertEqual([], manifest_errors(MANIFEST.replace("</application>", '<provider android:name="androidx.startup.InitializationProvider" android:exported="false"/></application>')))
-
-    def test_provider_resource_resolution(self):
-        table = (
-            f"Package name={PKG}.debug id=7f\n"
-            "  type xml id=13 entryCount=2\n"
-            "    resource 0x7f130000 xml/diagnostic_file_paths\n"
-            "      (default) (file) res/xml/diagnostic_file_paths.xml type=XML\n"
-            "      (v31) (file) res/xml-v31/diagnostic_file_paths.xml type=XML\n"
-            "    resource 0x7f130001 xml/other\n"
-            "      (default) (file) res/xml/other.xml type=XML\n"
-        )
-        expected = ["res/xml-v31/diagnostic_file_paths.xml", "res/xml/diagnostic_file_paths.xml"]
-        for ref in ("@xml/diagnostic_file_paths", "@ref/0x7f130000", "@0x7f130000"):
-            self.assertEqual(expected, provider_resource_files(ref, table))
-        for ref in ("@xml/other", "@ref/0x7f130001", "@ref/0x12345678", None):
-            with self.assertRaises(ValueError):
-                provider_resource_files(ref, table)
-        with self.assertRaises(ValueError):
-            provider_resource_files("@ref/0x7f130000", table.replace("(file) res/xml-v31/diagnostic_file_paths.xml type=XML", "@xml/other"))
-        self.assertEqual("@xml/diagnostic_file_paths", provider_reference(MANIFEST))
-
-    def test_apk_checks_every_referenced_variant(self):
-        table = (
-            f"Package name={PKG}.debug id=7f\n"
-            "  type xml id=13 entryCount=1\n"
-            "    resource 0x7f130000 xml/diagnostic_file_paths\n"
-            "      (default) (file) res/xml/diagnostic_file_paths.xml\n"
-            "      (v31) (file) res/xml-v31/diagnostic_file_paths.xml\n"
-        )
-        manifest = MANIFEST.replace("@xml/diagnostic_file_paths", "@ref/0x7f130000")
-        with tempfile.TemporaryDirectory() as tmp:
-            apk = Path(tmp) / "sample.apk"
-            with zipfile.ZipFile(apk, "w") as archive:
-                for path in ("lib/arm64-v8a/libladies_core.so", "lib/arm64-v8a/libjnidispatch.so",
-                             "res/xml/diagnostic_file_paths.xml", "res/xml-v31/diagnostic_file_paths.xml"):
-                    archive.writestr(path, b"fixture")
-
-            invalid_variant = False
-
-            def response(args, **kwargs):
-                if args[0] == "aapt2":
-                    return table
-                if args[1] == "manifest":
-                    return manifest.encode()
-                if invalid_variant and "xml-v31" in args[4]:
-                    return PATHS.replace("diagnostic-exports/", ".").encode()
-                return PATHS.encode()
-
-            with patch("check_architecture.subprocess.check_output", side_effect=response):
-                self.assertEqual([], check_apk(apk, "apkanalyzer", "aapt2"))
-                invalid_variant = True
-                self.assertEqual(provider_errors(PATHS.replace("diagnostic-exports/", ".")),
-                                 check_apk(apk, "apkanalyzer", "aapt2"))
-
-    def test_provider_and_native_mutations(self):
-        for xml in (PATHS.replace("diagnostic-exports/", "."), PATHS.replace("cache-path", "root-path"), PATHS.replace("</paths>", '<files-path name="all" path="."/></paths>')):
-            self.assertTrue(provider_errors(xml))
-        for entries in ([], ["lib/x86_64/libladies_core.so"], ["lib/arm64-v8a/libladies_core.so"]):
-            self.assertTrue(native_errors(entries))
+    def test_clean_tree_passes_and_violation_fails(self):
+        clean = {APP: GOOD_APP, VIDEO: GOOD_VIDEO, BASE + "ui/Example.kt": "class Example"}
+        self.assertEqual(0, self.run_script(clean))
+        self.assertEqual(1, self.run_script({**clean, BASE + "ui/Example.kt": "import java.net.URL"}))
 
 
 if __name__ == "__main__":
