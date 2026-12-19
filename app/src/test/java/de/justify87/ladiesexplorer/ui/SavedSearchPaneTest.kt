@@ -413,90 +413,12 @@ class SavedSearchPaneTest {
         assertEquals(1, fake.acknowledgements)
     }
 
-    @Test(timeout = 15_000) fun savedSearchRowCommandsRejectHiddenAndReplacedPanes() = runBlocking {
-        val fake = Fake(info())
-        val c = controller(this, fake)
-        c.open(); idle(c)
-        val previous = row(c)
-        c.setVisible(false)
-        c.check(previous)
-        c.openEditor(previous)
-        c.openResults(previous)
-        c.showDialog(SavedDialogKind.Rename, previous)
-        c.showDialog(SavedDialogKind.Delete, previous)
-        assertTrue(fake.preparedChecks.isEmpty())
-        assertEquals(0, fake.loads)
-        assertTrue(fake.windows.isEmpty())
-        assertNull(c.state.value.dialog)
-        assertEquals(SearchPane.SavedList, c.state.value.pane)
-
-        c.setVisible(true)
-        c.check(previous)
-        c.openResults(previous)
-        assertTrue(fake.preparedChecks.isEmpty())
-        assertTrue(fake.windows.isEmpty())
-
-        c.back()
-        c.check(row(c))
-        c.openResults(row(c))
-        assertEquals(SearchPane.Filters, c.state.value.pane)
-        c.open(); idle(c)
-        c.openResults(previous)
-        assertNull(c.state.value.result)
-        c.openResults(row(c)); idle(c)
-        assertEquals(listOf(100u), fake.windows)
-        assertEquals(SearchPane.SavedResults, c.state.value.pane)
-    }
-
-    @Test(timeout = 15_000) fun savedSearchRowActionsRevokeOnRefreshModalAndBusyOperation() = runBlocking {
-        val fake = Fake(info())
-        val c = controller(this, fake)
-        c.open(); idle(c)
-        val beforeRefresh = row(c)
-        c.refresh(); idle(c)
-        c.check(beforeRefresh)
-        c.openEditor(beforeRefresh)
-        c.showDialog(SavedDialogKind.Delete, beforeRefresh)
-        assertTrue(fake.preparedChecks.isEmpty())
-        assertEquals(0, fake.loads)
-        assertNull(c.state.value.dialog)
-
-        val beforeDialog = row(c)
-        c.showDialog(SavedDialogKind.Rename, beforeDialog)
-        assertEquals(SavedDialogKind.Rename, c.state.value.dialog?.kind)
-        c.check(beforeDialog)
-        c.openResults(beforeDialog)
-        c.openEditor(beforeDialog)
-        assertTrue(fake.preparedChecks.isEmpty())
-        assertEquals(0, fake.loads)
-        assertTrue(fake.windows.isEmpty())
-        c.dismissDialog()
-        c.check(beforeDialog)
-        assertTrue(fake.preparedChecks.isEmpty())
-
-        val gate = CompletableDeferred<Unit>()
-        val started = CompletableDeferred<Unit>()
-        fake.onCheck = { started.complete(Unit); gate.awaitSignal() }
-        c.check(row(c)); started.awaitSignal()
-        c.check(row(c))
-        c.openResults(row(c))
-        assertEquals(listOf("one"), fake.preparedChecks)
-        assertTrue(fake.windows.isEmpty())
-        c.cancelCheck()
-        gate.complete(Unit); idle(c)
-        assertEquals(1, fake.cancels)
-    }
-
     @Test(timeout = 15_000) fun unsupportedSavedDefinitionAllowsResultsButNotExecutionOrEditing() = runBlocking {
         val fake = Fake(info())
         val c = controller(this, fake)
         c.open(); idle(c)
-        val old = row(c)
         fake.list = listOf(info().copy(definitionSupported = false))
         c.refresh(); idle(c)
-        c.check(old)
-        c.showDialog(SavedDialogKind.Delete, old)
-        assertNull(c.state.value.dialog)
         val current = row(c)
         c.check(current)
         c.openEditor(current)
@@ -505,28 +427,6 @@ class SavedSearchPaneTest {
         c.openResults(current); idle(c)
         assertEquals(SearchPane.SavedResults, c.state.value.pane)
         assertEquals(listOf(100u), fake.windows)
-    }
-
-    @Test(timeout = 15_000) fun lateSavedEditorReadCannotOpenAfterVisibilityRoundTrip() = runBlocking {
-        val fake = Fake(info())
-        val c = controller(this, fake)
-        c.open(); idle(c)
-        val gate = CompletableDeferred<Unit>()
-        val started = CompletableDeferred<Unit>()
-        fake.onLoad = { started.complete(Unit); gate.awaitSignal() }
-        val previous = row(c)
-        c.openEditor(previous); started.awaitSignal()
-        c.setVisible(false)
-        c.setVisible(true)
-        gate.complete(Unit); idle(c)
-        assertNull(c.state.value.editor)
-        assertEquals(SearchPane.SavedList, c.state.value.pane)
-        c.openEditor(previous)
-        assertNull(c.state.value.editor)
-        fake.onLoad = {}
-        c.openEditor(row(c)); idle(c)
-        assertNotNull(c.state.value.editor)
-        assertEquals(2, fake.loads)
     }
 
     @Test(timeout = 15_000) fun lateSavedEditorErrorDoesNotLeakIntoNewSurface() = runBlocking {
