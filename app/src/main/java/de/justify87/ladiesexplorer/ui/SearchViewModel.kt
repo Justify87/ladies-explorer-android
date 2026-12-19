@@ -172,10 +172,22 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
                 }
                 if (_discoverState.value.busy || _searchUiState.value.activeProjectionPending ||
                     visibility != _discoverState.value.visibility) {
-                    _searchUiState.update { it.acceptPageStep(step, cards = null, openDiscovery = openDiscovery) }
+                    swipeSession.reset()
+                    _discoverState.update {
+                        it.copy(cards = emptyList(), localCards = emptyList(),
+                            canUndoSwipe = false, gridUndo = null, swipeRestore = null,
+                            swipePresentationRevision = it.swipePresentationRevision + 1,
+                            nextCursor = null, activeRunId = step.response.searchRunId,
+                            loadingMore = false, savedLoadingMore = false,
+                            savedRecentLoadingMore = false, error = null)
+                    }
+                    _searchUiState.update {
+                        it.acceptPageStep(step, cards = null, openDiscovery = openDiscovery)
+                            .copy(activeCards = emptyList(), activeProjectionPending = true, activeProjectionError = null)
+                    }
                     firstPresented = true
                     acceptedRun = true
-                    if (!_discoverState.value.busy && !_discoverState.value.loading) c.refreshDiscovery()
+                    c.refreshDiscovery()
                     return
                 }
                 swipeSession.reset()
@@ -196,6 +208,7 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
             suspend fun appendPageCards(step: SearchPageStep) {
                 if (_discoverState.value.busy || _searchUiState.value.activeProjectionPending) {
                     _searchUiState.update { it.acceptPageStep(step, cards = null) }
+                    c.refreshDiscoveryAfter(null, background = !_searchUiState.value.activeProjectionPending)
                     return
                 }
                 val visibility = _discoverState.value.visibility
@@ -203,6 +216,7 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
                 if (_discoverState.value.busy || _searchUiState.value.activeProjectionPending ||
                     visibility != _discoverState.value.visibility) {
                     _searchUiState.update { it.acceptPageStep(step, cards = null) }
+                    c.refreshDiscoveryAfter(null, background = !_searchUiState.value.activeProjectionPending)
                     return
                 }
                 // Keep swipeSession state intact so the active card and order stay stable.
