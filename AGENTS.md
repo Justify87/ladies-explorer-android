@@ -1,51 +1,66 @@
-# Agenten-Harness
+# AGENTS.md — Ausführungs- und Kontext-Kernel
 
-Lokales Android-Hobbyprojekt. KISS/YAGNI, evidenzbasiert, ursächliche Änderungen, kleine überprüfbare Diffs. Nur gegenwärtigen Bedarf implementieren; vorhandene Lösungen bevorzugt nutzen und vereinfachen. Aktueller Nutzerauftrag hat Vorrang.
+Lokales Android-Hobbyprojekt (Kotlin/Compose-App, Rust-Core über UniFFI). Verbindlich für alle Agenten-Sitzungen; Verträge nur über die Routing-Tabelle in §3 gezielt lesen.
 
-## Einstieg und maßgebliche Quellen
+## 1. Work-Order- und Sitzungsregeln (verbindlich)
 
-Die betroffenen Verträge gezielt nach der Aufgabe lesen; keine pauschale Volllektüre.
+- **Ein Work Order = eine Einheit:** genau ein Ergebnis und ein zusammenhängender Abnahmeabschnitt (darin mehrere Prüfungen erlaubt). Zwei unabhängige „Fertig, wenn“-Bedingungen → in aufeinanderfolgende Orders aufteilen. Jeder Umsetzungsschritt endet in einem Commit `wo-<ID>: <summary>`.
+- **Bestehender Plan:** Definiert `.project/PLAN.md` nummerierte `WO-*`, ist er der aktive Plan; Quelldateien nicht erneut vollständig lesen, nur um ihn umzuschreiben.
+- **Getrennte Sitzungen:** Planung, Umsetzung und Prüfung laufen in getrennten Sitzungen. Die Prüfsitzung erhält nur Abnahmekriterien, betroffene Vertrags-§ und den Diff, nie Umsetzungsverlauf oder Begründungen.
+- **Entscheidungen:** Getroffene Abwägungen stehen als Einzeiler `[D-XX] Gewählt A; verworfen B, weil C (→ §)` in [DECISIONS](.project/DECISIONS.md). Vor Architekturvorschlägen oder dem Neuverhandeln einer Abwägung die betroffenen Einträge lesen; neue nur mit Vertragsbeleg ergänzen.
 
-| Dokument | Maßgebliche Zuständigkeit | Wann lesen |
-| --- | --- | --- |
-| [ROADMAP](.project/ROADMAP.md) | Einziges Register für offene Aufgaben, Status, Abhängigkeiten und Abnahme | Vor Aufgabenwahl: `main`, offene PRs, nächsten regulären Entwicklungsschritt, Status und Akzeptanz nach [Pflege](.project/ROADMAP.md#pflege) prüfen; erledigte Aufgaben nicht wiedereröffnen. Vor Registeränderungen die Pflegekonventionen lesen. |
-| [PRODUCT](.project/PRODUCT.md) | Verbindliches fachliches Soll und Produktgrenzen | Bei geändertem Fachverhalten |
-| [ARCHITECTURE](.project/ARCHITECTURE.md) | Aktuelle technische Architektur, Invarianten und Grenzen | Bei Code-, Schnittstellen- oder Persistenzänderungen |
-| [DESIGN](DESIGN.md) | UI-/UX-Verträge und flexible Richtwerte | Bei sichtbaren oder interaktiven Änderungen |
-| [README](README.md#prüfung--ci) | Build, Tests, CI, Diagnose und Fixtures | Für passende Prüfungen und Betrieb |
-| [NOTICE](NOTICE) / [LICENSE](LICENSE) | Herkunft und Lizenzen | Bei Lizenz- oder Distributionsfragen |
+## 2. Kontext und Delegation (verbindlich)
 
-Vor Änderungen die jeweils betroffenen Produkt-, Architektur- und Designverträge lesen; weitere Informationen nur bei Bedarf.
+- **Zero-History-Subagents:** Subagents immer in isolierter Sitzung ohne Elternverlauf starten (höchstens die unmittelbar nötige Vorgängerausgabe weitergeben).
+- **Skill-Pflicht:** Vor jedem Subagent-Start [Work-Order-Skill](.agents/skills/work-order/SKILL.md) lesen und anwenden.
+- **Minimales Kontextpaket:** Nie „lies alle Docs“. Der Orchestrator übergibt einen begrenzten Work Order mit nur:
+  1. `GOAL`: ein überprüfbares Ergebnis.
+  2. `FILES`: exakte Pfade und Zeilenbereiche zum Lesen/Ändern.
+  3. `CONTRACT_SLICES`: nur die betroffenen `§` aus PRODUCT, ARCHITECTURE, DESIGN, DECISIONS (bei reinem Refactoring/Bugfix entbehrlich).
+  4. `VERIFY`: exaktes schmales Kommando (z. B. `(cd rust && cargo test --workspace --locked <name>)`).
+- **Kontextdisziplin:**
+  - **Lesebudget:** Dateien > 150 Zeilen nie vollständig lesen. Ziele per `rg -n`/`grep -n` finden, dann Ausschnitte ≤ 60 Zeilen lesen oder einen read-only `scout` (leichtes Modell) nur `pfad:start-ende` liefern lassen (< 100 Wörter).
+  - Knappe Ausgaben: `--quiet` und schmale Testfilter; an den Elternkontext nur Fehlerzeilen, Diffs und eine Zusammenfassung < 120 Wörter.
+  - Bei fehlender Evidenz oder Vertragskonflikt sofort stoppen und den konkreten Blocker ohne Spekulation melden.
 
-## Architektur- und Designvertrag
+## 3. Routing-Tabelle (nur passende Ausschnitte lesen)
 
-- ARCHITECTURE.md ist die einzige maßgebliche Quelle technischer Architekturvorgaben. Verbindliche Grenzen oder Schutzprüfungen nur ausdrücklich autorisiert ändern; Verstöße ursächlich beheben, nicht durch Dokumentationsänderungen legitimieren.
-- Innerhalb der Grenzen autonome Implementierungsentscheidungen und Refactorings. Architekturkonforme Änderungen der Ist-Beschreibung und belegte Dokumentationskorrekturen sind zulässig; im selben PR gegen resultierenden Code und Prüfungen verifizieren. Keine Planung, Aufgabenstände oder Chronik in ARCHITECTURE.md.
-- PRODUCT.md und DESIGN.md beschreiben das gültige fachliche und gestalterische Soll. Verbindliche Entscheidungen erhalten; Richtwerte und Details autonom anpassen.
+| Thema | Lesen |
+| --- | --- |
+| UI, Compose, Gesten, Barrierefreiheit, Layout | [DESIGN](DESIGN.md) betroffene §1–§7 (§3 Komponenten, §4 Navigation, §5 Profile/Medien); UI-Struktur und Datenfluss: [ARCHITECTURE §5](.project/ARCHITECTURE.md#5-oberfläche-und-navigation) |
+| Produktziel und -grenzen | [PRODUCT §1](.project/PRODUCT.md#1-produktziel-und-grenzen), [§10](.project/PRODUCT.md#10-weitere-produktgrenzen) |
+| Suche, Filter, Entdecken | [PRODUCT §2](.project/PRODUCT.md#2-suche-und-filter), [§3](.project/PRODUCT.md#3-entdecken-und-entscheidungen) |
+| Profile, Medien, Kontakte, Personen, Historie | [PRODUCT §4](.project/PRODUCT.md#4-profile-medien-und-kontakte), [§5](.project/PRODUCT.md#5-personen-identität-und-historie) |
+| Gespeicherte Personen und Suchen | [PRODUCT §6](.project/PRODUCT.md#6-gespeicherte-personen), [§7](.project/PRODUCT.md#7-gespeicherte-suchen); technisch [ARCHITECTURE §6](.project/ARCHITECTURE.md#6-gespeicherte-personen-und-suchen) |
+| Karte | [PRODUCT §8](.project/PRODUCT.md#8-karte); technisch [ARCHITECTURE §9](.project/ARCHITECTURE.md#9-karte-und-sicherheitsgrenzen) |
+| Einstellungen, lokale Diagnose | [PRODUCT §9](.project/PRODUCT.md#9-einstellungen-und-lokale-diagnose); technisch [ARCHITECTURE §8](.project/ARCHITECTURE.md#8-diagnoseinfrastruktur) |
+| Regressionsreferenzen | [PRODUCT §11](.project/PRODUCT.md#11-bestehende-regressionsreferenzen) |
+| Rust-Core, SQLite, UniFFI, Schichtengrenzen | [ARCHITECTURE §1](.project/ARCHITECTURE.md#1-verbindliche-grenzen)–[§3](.project/ARCHITECTURE.md#3-domäne-und-persistenz), Konsistenz [§7](.project/ARCHITECTURE.md#7-operations--und-konsistenzmodell) |
+| Netzwerk, Quellzugriff, Medien, libmpv | [ARCHITECTURE §4](.project/ARCHITECTURE.md#4-quellzugriff-und-medien) |
+| `tools/check_architecture.py`, ARC-Regeln | [ARCHITECTURE §10](.project/ARCHITECTURE.md#10-automatisierte-architekturverträge) |
+| PR, CI-Dispatch, Merge, Distribution | [WORKFLOWS](.project/WORKFLOWS.md) |
+| Build, lokale Prüfungen, Fixtures | [README](README.md#lokale-prüfungen) |
+| Aufgabenwahl, offene Aufgaben | [ROADMAP](.project/ROADMAP.md) |
+| Aktive mehrstufige Arbeit | `.project/PLAN.md`, falls vorhanden |
+| Lizenz, Herkunft | [NOTICE](NOTICE), [LICENSE](LICENSE) |
 
-## Arbeitszyklus
+## 4. Kern-Invarianten
 
-1. Je Auftrag eine freigegebene Aufgabe bearbeiten. Auf integriertem Stand `main`, offene PRs und [ROADMAP](.project/ROADMAP.md#pflege) prüfen; laufende Arbeit derselben Aufgabe fortsetzen, konkurrierende Änderungen am selben State/API seriell bearbeiten. Ohne regulären freigegebenen ausführbaren Schritt beenden; unabhängige Aufgaben nicht als Ersatz wählen. Betroffene IDs, beobachtbare Kriterien, Code-/Testanker und Aufrufer bestimmen.
-2. PR als Draft anlegen und vor jeder Implementierungs- oder Korrekturphase in Draft versetzen. Zusammengehörige Änderungen möglichst atomar committen. Ursache und relevante Folgeeffekte beheben; keine spekulativen Abstraktionen, Abhängigkeiten oder dauerhaften Parallelpfade. Betroffene Schichtengrenzen und Fachverträge erhalten.
-3. Im Draft gezielte Tests, vertikale und horizontale Prüfung der betroffenen Schichten und ein risikogerechtes eigenständiges technisches Review durchführen. Fehler, Cancel, Back, Lifecycle und Integrität nach Risiko prüfen; Vertragsänderungen explizit reviewen, positive/negative Regressionen sichern. Korrektheit, Notwendigkeit und Vereinfachungspotenzial prüfen. Relevante Befunde autonom beheben und betroffene Bereiche nachprüfen; keine separaten Nutzerfreigaben oder routinemäßigen weiteren unabhängigen Reviews.
-4. Vor Prüfbereitschaft alle Code-, Test- und Vertragsänderungen sowie den bedingt vorbereiteten Roadmap-Abschluss im selben PR abschließen. PR dokumentiert Aufgabe, Ausgangscommit, Änderungen, tatsächlich vorhandene Prüf-/Reviewbelege, Reste und Scope-Abweichungen. [Roadmap-Pflege](.project/ROADMAP.md#pflege) und [Geräte-Merge-Regel](.project/WORKFLOWS.md#1-pr--und-branch-lebenszyklus) beachten. Keine ausstehenden Prüfungen als erfolgreich bezeichnen.
-5. Erst dann PR auf Ready for review setzen; erforderliches Gate gemäß [README](README.md#prüfung--ci) auf dem endgültigen Integrationsstand auslösen. Bei laufender oder gerade ausgelöster CI ohne Polling unterbrechen: PR, HEAD, bekannte Merge-Basis, CI-Link bzw. noch nicht verfügbaren Run, Stand und nächsten Schritt nennen; im Chat einen Fortsetzungsbutton (alternativ kopierbaren Auftrag) anbieten. Vorübergehende Ausführungsstände und Belege in PR/Chat, nicht durch zusätzliche Roadmap-Commits pflegen.
-6. Bei Wiederaufnahme aktuellen PR-Zustand, tatsächlichen HEAD, `main`, Merge-Kandidat und gegebenenfalls zugehörigen PR-CI-Versuch gemäß README neu ermitteln; nie allein auf Chatstand, grünes Symbol oder alte SHA vertrauen. Bereits integrierte Arbeit nur verifizieren; keine doppelte Aktion. Unfertigen Draft weiterbearbeiten; fertig geprüften Draft freigeben. Bei laufender erforderlicher Prüfung wieder unterbrechen. Bei Code-/Test-/Vertragsfehlern vor Änderungen Draft setzen, Ursachen und relevante Folgefehler gesammelt beheben, betroffene Bereiche gezielt nachprüfen, erneut freigeben und unterbrechen. Bei nachweislichem Infrastrukturfehler ohne Änderungen betroffene Jobs desselben gültigen Versuchs erneut starten. Fehlende/abgebrochene/überholte Prüfung ursächlich klären; bei unverändertem fertig vorbereitetem Stand ohne gültigen Run nötigenfalls Draft → Ready erneut auslösen. Bei geänderter Basis oder Merge-Konflikt im Draft integrieren, Aufgaben- und Roadmap-Abschluss neu abgleichen und erneut prüfen. Keine endlosen Wiederholungen ohne neue Erkenntnis; nicht autonom lösbaren Blocker benennen.
-7. Nach gültigem erfolgreichem Gate Prüfbelege in PR-Metadaten ergänzen, nicht durch zusätzliche Commits. Nur mit ausdrücklicher aufgabenbezogener Merge-Freigabe mergen; diese kann bereits im Arbeitsauftrag erteilt sein und gilt für notwendige Korrekturen im selben Umfang. Keine erneute Freigabe regulärer technischer Schritte. Vor Merge aktuelle Basis, HEAD und Gate nochmals prüfen, erwarteten HEAD beim Merge binden; danach geprüften und integrierten Git-Tree sowie Roadmap-Zustand abgleichen. Ohne Merge-Freigabe bereitstellen. Keine automatische Veröffentlichung oder nächste Aufgabe ohne entsprechenden Auftrag. Nutzerintervention nur bei fehlender Freigabe, notwendiger fachlicher/Scope-Entscheidung oder nicht autonom lösbarem Blocker.
+- **Autorität:** ausdrückliche Anweisungen des Eigentümers und bestätigte Nutzerentscheidungen > aktives `.project/PLAN.md` > Verträge > Code. Zuständigkeit: PRODUCT für Fachsemantik und erlaubte Funktionen, ARCHITECTURE für Datenhoheit, Integrität und technische Grenzen, DESIGN für das sichtbare UI-Soll; je Aussage genau eine maßgebliche Stelle.
+- **Soll-Treue:** Abweichungen vom Soll sind keine stillschweigenden Produktentscheidungen. Verstöße ursächlich beheben, nicht durch Doku legitimieren. Verbindliche Grenzen und Schutzprüfungen nur mit ausdrücklicher Freigabe ändern; Richtwerte und Implementierungsdetails innerhalb der Grenzen autonom anpassen. Änderungen am Soll gemeinsam mit allen betroffenen Verträgen prüfen.
+- **Vertragsinhalt:** Offene Aufgaben stehen nur in ROADMAP; Historie, Prüf- und Abschlussbelege gehören in Git und PRs ([WORKFLOWS §1](.project/WORKFLOWS.md#1-pr--und-branch-lebenszyklus)). Verträge enthalten keine Aufgabenstände und keine Chronik.
+- **Gestaltung:** KISS, YAGNI, nur gegenwärtigen Bedarf; vorhandene Lösungen nutzen und vereinfachen. Abgelöstes sauber entfernen (keine Shims, Archive, toten Fallbacks oder dauerhaften Parallelpfade). Nie Assertions abschwächen, Timeouts verlängern oder Pins ändern, um Fehler zu verbergen.
+- **Daten und Tests:** Keine privaten Profile, Bilder, DBs oder HARs in Git; keine realen Pfade, Tokens oder Geheimnisse in Commits, Logs oder PRs. Synthetische Fixtures; keine realen Quellzugriffe in Tests. Keine Browser-Testautomatisierung oder Ersatz-Testserver ([D-08](.project/DECISIONS.md)).
+- **Grenzen der Autonomie:** kein impliziter Merge nach `main`, keine Veröffentlichung, keine Änderung von Repo-Einstellungen. Unabhängige Änderungen getrennt halten.
+- **Single Frozen Review:** Jede wesentliche Änderung erhält **einen** Zero-History-`reviewer`-Lauf auf dem eingefrorenen Kandidaten (`git diff main..HEAD`), nach grüner schmaler CI und Löschen des abgeschlossenen `PLAN.md`. Erneuter Review nur bei Codeänderung danach.
+- **Abschluss:** PR bleibt Draft bis fertig; nur der neueste Ready-Lauf auf exakt dem Kandidaten zählt. Merge nur mit ausdrücklicher Freigabe ([WORKFLOWS §3](.project/WORKFLOWS.md#3-merge-gate)).
 
-Keine privaten Profile, Bilder, DBs oder HARs in Git. Synthetische Fixtures; keine Browser-Testautomatisierung oder Ersatz-Testserver.
+## 5. Bereinigung und Schreibregeln
 
-## Laufende Bereinigung
-
-Bei jeder Änderung betroffene Implementierungen, Aufrufer, Schnittstellen, Kommentare, Tests und Dokumentation vor Commit/PR semantisch auf Notwendigkeit, Aktualität, Redundanz und Konsistenz prüfen. Abgelöste Pfade einschließlich FFI und Tests entfernen; Umfang begrenzen, größere unabhängige Befunde bei Bedarf im Arbeitsregister erfassen.
-
-- Code: notwendige Testhilfen testexklusiv halten. Dynamische Aufrufer, Framework-/FFI-Verträge, Serialisierung, interne Schemaentwicklung und gültige Fachverträge berücksichtigen; nicht allein aufgrund fehlender Textreferenzen löschen.
-- Kommentare (auch KDoc/Rustdoc, Inline, Skripte): nur nicht offensichtliches Warum, Invarianten, Sicherheit/Integrität, Nebenläufigkeit/Lifecycle, externe Verträge und begründete Workarounds knapp erklären. Keine Historie, Nacherzählung oder auskommentierten Code. Rechtliche Header, Provenance, Shebangs, Direktiven, Fixtures, Fremd-/generierten Code und notwendige Testbegründungen erhalten; niemals blind per Regex löschen.
-- Tests: beobachtbares Verhalten und aktuelle Verträge sichern. Rust Fachlogik/Persistenz, JVM UI-State/Orchestrierung, Instrumentierung Android-Integration, Python Architektur/CI. Redundante Prüfungen konsolidieren, Kopplung minimieren, deterministische Nebenläufigkeit, begrenzte Wartezeiten, eindeutige Fehlerursachen, einfache lokale Fixtures. Gültige Verträge nicht zur Legitimierung fehlerhafter Implementierungen abschwächen; keine realen Quellenzugriffe oder privaten Testdaten.
-- Dokumentation: Jede Aussage an einer maßgeblichen Stelle pflegen; andere Dateien verlinken statt Verträge zu duplizieren. Veraltete, widersprüchliche und redundante Aussagen im betroffenen PR bereinigen. Dokumentlokale Pflegekonventionen beachten und beim semantischen Review die inhaltliche Vollständigkeit sowie Einhaltung der jeweiligen Informationsstruktur prüfen.
-- Schreibweise: pro Abschnitt ein Thema, kurze atomare Regeln mit Subjekt, Geltungsbedingung und Konsequenz; Fehler/Cancel/Ausnahmen explizit, wo relevant. Verbindliche Regeln, Richtwerte und refaktorierbaren Ist-Stand unterscheidbar halten. Präzise Abschnittslinks und Codebezeichner in `Backticks`; Tabellen nur für echte Zuordnungen/Entscheidungen, nummerierte Listen für Abläufe. Eine H1 je Datei, weitere Überschriftenebenen nach semantischer Hierarchie; keine starren Templates oder Kürzung zulasten gültiger Verträge.
-- Neue Dokumente nur bei eigenständigem dauerhaft belegtem Informationsbedarf, nicht pro Feature. Agentenregeln nur bei dauerhaftem projektspezifischem Bedarf ergänzen, möglichst vorhandene ersetzen. Nutzerentscheidungen und verbindliche Grenzen nicht eigenmächtig abschwächen.
-
-## Prüfungen und CI
-
-Vorhandene Compiler-, Lint-, Testwerkzeuge und CI-Prüfungen bevorzugt nutzen. Zusätzliche dauerhafte Prüfungen, Jobs, Frameworks oder Werkzeuge nur bei konkretem Risiko/belegtem Nutzen unter Berücksichtigung von Laufzeit, Redundanz und Wartungsaufwand. Aufwendige Spezialdiagnosen bedarfsgesteuert. Schutzverträge nicht zur Beschleunigung abschwächen.
+- Bei jeder Änderung betroffene Implementierungen, Aufrufer, Schnittstellen, Kommentare, Tests und Doku vor dem Commit auf Notwendigkeit, Aktualität und Redundanz prüfen; abgelöste Pfade einschließlich FFI und Tests entfernen. Größere unabhängige Befunde in der ROADMAP erfassen statt mitzuändern.
+- **Code:** Testhilfen testexklusiv halten. Dynamische Aufrufer, Framework-/FFI-Verträge, Serialisierung und Schemaentwicklung beachten; nicht allein wegen fehlender Textreferenzen löschen.
+- **Kommentare** (auch KDoc/Rustdoc): nur nicht offensichtliches Warum, Invarianten, Sicherheit, Nebenläufigkeit/Lifecycle, externe Verträge, begründete Workarounds. Keine Historie, kein auskommentierter Code. Lizenzheader, Provenance, Direktiven, Fixtures und generierten Code erhalten; nie blind per Regex löschen.
+- **Tests nach Schicht:** Rust für Fachlogik/Persistenz, JVM für UI-State/Orchestrierung, Instrumentierung für Android-Integration, Python für Architektur/CI. Beobachtbares Verhalten sichern, deterministisch, begrenzte Wartezeiten, eindeutige Fehlerursachen; Redundanz konsolidieren.
+- **Doku:** Jede Aussage an genau einer Stelle, sonst verlinken. Veraltetes und Widersprüchliches im selben PR bereinigen. Neue Dokumente oder Agentenregeln nur bei dauerhaft belegtem Bedarf, vorhandene bevorzugt ersetzen.
+- **Schreibweise:** ein Thema je Abschnitt; kurze atomare Regeln mit Bedingung und Konsequenz; verbindliche Regeln, Richtwerte und Ist-Stand unterscheidbar; Codebezeichner in `Backticks`, präzise §-Links; Tabellen nur für echte Zuordnungen, nummerierte Listen für Abläufe.
+- **Prüfungen:** vorhandene Compiler-, Lint-, Test- und CI-Werkzeuge nutzen. Neue dauerhafte Prüfungen, Jobs oder Werkzeuge nur bei konkretem Risiko und belegtem Nutzen; Spezialdiagnosen bedarfsgesteuert; Schutzverträge nie zur Beschleunigung abschwächen.
