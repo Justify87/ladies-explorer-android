@@ -12,7 +12,6 @@ Aktiver Plan nach [AGENTS §1](../AGENTS.md#1-work-order--und-sitzungsregeln-ver
 | E4 | Interaktive Karte bleibt, Nutzen und Bedienung deutlich besser: Nähe und Häufungen. | WO-15, WO-16. |
 | E5 | Verträge und Konsistenzmodell verschlanken, Schutzprüfungen dürfen wegfallen. | WO-01, WO-02, WO-04, WO-05. |
 | E6 | Komplettes Refactoring erlaubt; Ziel: robust, flüssig, konsistent, modern-schlankes Design, schnell zum Ziel. | gesamter Plan |
-
 | E7 | „Später“ entfällt; stattdessen „Überspringen“: Profil bleibt unbewertet und erscheint bei der nächsten Suche wieder. | WO-07. |
 | E8 | Nähe über den Gerätestandort (GPS) erlaubt; D-09 wird entsprechend gelockert. | WO-01, WO-15. |
 | E9 | Ø-Preis je Gruppe vorerst verworfen. | – |
@@ -47,7 +46,7 @@ Aktiver Plan nach [AGENTS §1](../AGENTS.md#1-work-order--und-sitzungsregeln-ver
 
 ## 3. Ablauf, Meilensteine und PRs
 
-- Je Meilenstein ein Draft-PR gegen `main`; Lebenszyklus, CI und Merge nach [WORKFLOWS](WORKFLOWS.md). Merge nur mit Eigentümerfreigabe.
+- Je Meilenstein ein Draft-PR gegen `main`; M1 nutzt den Plan-PR #139 (Branch `claude/project-thread-wuv0u3`); Lebenszyklus, CI und Merge nach [WORKFLOWS](WORKFLOWS.md). Merge nur mit Eigentümerfreigabe.
 - Je WO ein eigener schlanker Thread mit genau dem Auftragstext aus §4; Commit `wo-<ID>: …` auf dem Meilenstein-Branch. Kein WO beginnt vor Merge seiner Abhängigkeiten in den Meilenstein-Branch bzw. nach `main`.
 - `PLAN.md` bleibt bis zum letzten Meilenstein auf `main`; jeder Meilenstein-PR entfernt seine erledigten WOs hier, der letzte löscht die Datei (Regel wird in WO-01 in WORKFLOWS übernommen).
 - Ein Zero-History-Review je Meilenstein-PR auf dem eingefrorenen Kandidaten.
