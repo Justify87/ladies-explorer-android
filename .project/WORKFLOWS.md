@@ -40,11 +40,11 @@ Einzige maßgebliche Quelle für PR-Lebenszyklus, CI-Iteration und Merge-Gate. I
 
 ## 4. Distribution
 
-Keine. Es gibt keinen Release-Workflow und keine automatische APK-Verteilung; begründet in `.project/DECISIONS.md`. Manuelle APK-Builds per `workflow_dispatch` (auch auf `main` zur Cache-Pflege) bleiben möglich.
+Keine. Es gibt keinen Release-Workflow und keine automatische APK-Verteilung; begründet in [DECISIONS](DECISIONS.md). Manuelle APK-Builds per `workflow_dispatch` (auch auf `main` zur Cache-Pflege) bleiben möglich.
 
 ## 5. Work Orders und unabhängige Prüfung
 
 - Ein Work Order je Umsetzungseinheit mit einem zusammenhängenden Abnahmeabschnitt; unabhängige Ergebnisse auf getrennte Orders aufteilen. Kurz und eigenständig: exakte `pfad:start-ende`-Verweise, relevante Vertrags-§-Ausschnitte, schmale Prüfkommandos.
 - Planung, Umsetzung und Prüfung in getrennten Sitzungen. Jeder Umsetzungsschritt endet in einem Commit `wo-<ID>: <summary>`.
 - Den Zero-History-Review **einmal** auf dem eingefrorenen Kandidaten nach schmaler CI und Löschen von `PLAN.md` ausführen. Er erhält nur Abnahmekriterien, Vertragsausschnitte und `git diff main..HEAD`, nie Umsetzungsverlauf oder Begründungen.
-- Getroffene Entscheidungen als Einzeiler `chose A; rejected B because C` in `.project/DECISIONS.md`.
+- Getroffene Entscheidungen als Einzeiler `chose A; rejected B because C` in [DECISIONS](DECISIONS.md).
