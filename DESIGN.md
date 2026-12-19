@@ -177,4 +177,4 @@ Die [offline nutzbare Designreferenz](design-referenz/README.md) ist eine unverb
 
 **Richtwerte und Freiraum:** Bildausschnitt innerhalb des Flächenvertrags, sekundäre Abstände, native Material-Details und adaptive Mehrspaltigkeit dürfen anhand von Geräte- und Accessibility-Messungen angepasst werden. Fach- und Architekturgrenzen bleiben unverändert.
 
-Prüf- und Abschlussbelege gehören zum jeweiligen PR gemäß [Pflege](.project/ROADMAP.md#pflege). Tatsächliche Geräteausführung nur bei Nachweis behaupten.
+Prüf- und Abschlussbelege gehören zum jeweiligen PR gemäß [WORKFLOWS](.project/WORKFLOWS.md#1-pr--und-branch-lebenszyklus). Tatsächliche Geräteausführung nur bei Nachweis behaupten.

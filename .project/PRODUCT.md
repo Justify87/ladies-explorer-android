@@ -172,7 +172,7 @@ P-/X-IDs bleiben für laufende Arbeiten auffindbar, keine neue Nummerierungspfli
 | P37 P38 P39 | [Gespeicherte Suchen](#gespeicherte-suchen) |
 | P04 | [Karte](#karte) |
 | P23 P42 P43 P44 P51 | [ARCHITECTURE](ARCHITECTURE.md): Prefetch, Netzwerk, Medien, ARC, Operationsmodell |
-| P41 | [Prüfung/CI](../README.md#prüfung--ci), [Merge-Regel](ROADMAP.md#pflege) |
+| P41 | [Prüfung/CI](../README.md#prüfung--ci), [Geräte-Merge-Regel](WORKFLOWS.md#1-pr--und-branch-lebenszyklus) |
 | X01 X04 | [Produktziel und Grenzen](#produktziel-und-grenzen) |
 | X02 X03 X06 X07 X08 | [Weitere Produktgrenzen](#weitere-produktgrenzen), [Produktziel und Grenzen](#produktziel-und-grenzen); keine Nutzerdatenmigration |
 | X05 | [Personen, Identität und Historie](#personen-identität-und-historie) |
