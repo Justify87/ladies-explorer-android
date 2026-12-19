@@ -18,7 +18,7 @@ Die Karte enthält lediglich eine schematische Illustration mit ungefähren Mark
 
 Visuelle Hierarchie, Tokens, Interaktionsoberflächen, States und Komponentenzuschnitte sind nur insoweit übertragbar, wie sie dem aktuellen DESIGN-Vertrag entsprechen. `.reference-stage`, `.phone`, `demo-data.js`, SVG-Demokarte, lokale Simulationsantworten und JavaScript-State **nicht nach Android portieren**. Bestehende `LadiesTheme`, `LadiesApp`, `MainViewModel`, `ProfileFlow`, `CoreStore` und die nativen Verträge sind maßgeblich.
 
-Maßgebliche UI-/UX-Regeln stehen ausschließlich in [`docs/DESIGN.md`](../docs/DESIGN.md). Die Referenz ist kein aktueller Abnahmebeleg und keine Fach- oder Architekturautorität. Aufgaben: [`docs/ROADMAP.md`](../docs/ROADMAP.md).
+Maßgebliche UI-/UX-Regeln stehen ausschließlich in [`DESIGN.md`](../DESIGN.md). Die Referenz ist kein aktueller Abnahmebeleg und keine Fach- oder Architekturautorität. Aufgaben: [`.project/ROADMAP.md`](../.project/ROADMAP.md).
 
 ## Dateien
 

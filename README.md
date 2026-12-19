@@ -4,19 +4,19 @@ Native, lokal genutzte Android-App mit Kotlin, Jetpack Compose / Material 3 Expr
 
 ## Produkt
 
-Entdecken, Suche, Profile, Medien, Personen, gespeicherte Suchen, Karte und lokale Diagnose. Verbindlicher Funktionsumfang und Grenzen: [PRODUCT.md](docs/PRODUCT.md). Offene Aufgaben, Reihenfolge und Abnahmekriterien stehen im [Arbeitsregister](docs/ROADMAP.md); abgeschlossene Arbeiten und Prüfbelege in Git und den zugehörigen PRs.
+Entdecken, Suche, Profile, Medien, Personen, gespeicherte Suchen, Karte und lokale Diagnose. Verbindlicher Funktionsumfang und Grenzen: [PRODUCT.md](.project/PRODUCT.md). Offene Aufgaben, Reihenfolge und Abnahmekriterien stehen im [Arbeitsregister](.project/ROADMAP.md); abgeschlossene Arbeiten und Prüfbelege in Git und den zugehörigen PRs.
 
 ## Aktive Weiterentwicklung
 
-Den nächsten ausführbaren Schritt dem [Arbeitsregister](docs/ROADMAP.md) entnehmen. Einstieg für Agenten: [AGENTS.md](AGENTS.md).
+Den nächsten ausführbaren Schritt dem [Arbeitsregister](.project/ROADMAP.md) entnehmen. Einstieg für Agenten: [AGENTS.md](AGENTS.md).
 
 ## Designreferenz
 
-[Design Reference v3](design-referenz/README.md) ist die offline nutzbare, synthetische HTML/CSS-Illustration der ursprünglichen visuellen Richtung. Sie ist kein aktuelles Soll; insbesondere native Pure-Flächen, Formen und Interaktionshierarchie richten sich nach dem weiterentwickelten Designvertrag. Verbindliches UI-/UX-Soll: [DESIGN](docs/DESIGN.md); technischer Ist-Stand: [ARCHITECTURE](docs/ARCHITECTURE.md); offene Aufgaben: [ROADMAP](docs/ROADMAP.md). Die Referenz ist keine WebView-App und führt keine echten Quellenzugriffe aus.
+[Design Reference v3](design-referenz/README.md) ist die offline nutzbare, synthetische HTML/CSS-Illustration der ursprünglichen visuellen Richtung. Sie ist kein aktuelles Soll; insbesondere native Pure-Flächen, Formen und Interaktionshierarchie richten sich nach dem weiterentwickelten Designvertrag. Verbindliches UI-/UX-Soll: [DESIGN](DESIGN.md); technischer Ist-Stand: [ARCHITECTURE](.project/ARCHITECTURE.md); offene Aufgaben: [ROADMAP](.project/ROADMAP.md). Die Referenz ist keine WebView-App und führt keine echten Quellenzugriffe aus.
 
 ## Architektur
 
-Technische Architektur und Grenzen: [ARCHITECTURE.md](docs/ARCHITECTURE.md). Gradle baut die native Bibliothek und Bindings für das APK.
+Technische Architektur und Grenzen: [ARCHITECTURE.md](.project/ARCHITECTURE.md). Gradle baut die native Bibliothek und Bindings für das APK.
 
 ## Build und Installation
 
@@ -41,30 +41,9 @@ cargo install cargo-ndk --version 4.1.2 --locked
 
 ## Prüfung / CI
 
-Der [Android-and-Rust-Workflow](.github/workflows/android.yml) prüft PRs gegen `main` bei Prüfbereitschaft sowie bei Aktualisierung eines freigegebenen PRs. Drafts führen keine vollständige Prüfung aus. Der geschützte Integrationsstand wird bereits im Ready-PR geprüft; manuelle Starts bleiben verfügbar. **Core and contracts** und **Android integration** prüfen unabhängig Rust fmt/test/clippy, Quellen- und APK-Architekturverträge, native synthetische Fixtures, ARM64-Rust/UniFFI, Debug- und Instrumentierungstest-APK, JVM-Tests und Lint. Gradle führt die Aufgaben gemeinsam mit `--continue` aus. Cargo.lock ist maßgeblich. Instrumentierungstests werden gebaut, nicht automatisch auf einem Gerät ausgeführt.
+Der [Android-and-Rust-Workflow](.github/workflows/android.yml) prüft in **Core and contracts** und **Android integration** unabhängig Rust fmt/test/clippy, Quellen- und APK-Architekturverträge, native synthetische Fixtures, ARM64-Rust/UniFFI, Debug- und Instrumentierungstest-APK, JVM-Tests und Lint. Gradle führt die Aufgaben gemeinsam mit `--continue` aus. Cargo.lock ist maßgeblich. Instrumentierungstests werden gebaut, nicht automatisch auf einem Gerät ausgeführt.
 
-### CI-Ausführungsmodi
-
-| Modus | Bedingung | Erwartetes Verhalten |
-| --- | --- | --- |
-| `full` | Build-/Test-relevante Änderung, manueller Start oder nicht sicher verifizierbarer Diff bei gültiger PR-Identität | Core- und Android-Prüfungen ausführen |
-| `docs` | Vollständig verifizierter reiner Diff regulärer `.md`-Dateien im Repository-Root, unter `docs/` oder direkt unter `tools/`; PR gegen `main` | Core und Android überspringen; kein vorausgehendes APK/CI nötig |
-
-- `docs` erfasst auch geänderte, neue, gelöschte und umbenannte erlaubte Markdown-Dateien. Markdown in Build-Input-Verzeichnissen, gemischte Diffs und Typ-/Moduswechsel erfordern `full`. Nicht verifizierbare PR-Identität (Merge-Commit oder Eltern) sperrt das Gate unabhängig vom Diff; Drafts gelangen gar nicht zur Scope-Klassifizierung.
-### Gate und Artefakte
-
-- `opened`, `synchronize`, `reopened`, `ready_for_review` und `converted_to_draft` sind die PR-Ereignisse. Drafts überspringen Scope, Core und Android; das stets ausgewertete Gate `PR build` sperrt Drafts ausdrücklich mit einem nicht erfolgreichen Ergebnis. Nach Freigabe prüft der Scope den vollständigen Integrationsdiff; das Gate prüft alle erwarteten Job-/Step-Ergebnisse einschließlich erlaubter Übersprünge. Keine pauschalen Pfadfilter oder Skip-Commit-Nachrichten.
-- Der Gate-Job `build` heißt bei PRs `PR build`, bei manuellen Läufen `build`. Nur der PR-Check ist verpflichtend für Merge; ein manueller Build kann ihn nicht ersetzen.
-- Überholte PR-Läufe werden abgebrochen, auch bei Rückkehr in Draft; manuelle Läufe nicht pauschal. Die reguläre Arbeitsweise steht ausschließlich in [AGENTS](AGENTS.md#arbeitszyklus).
-- **Nur APKs mit grünem `build`-Gate sind vollständig CI-validiert.** Ein bereits hochgeladenes Artefakt allein beweist das nicht.
-- `ladies-explorer-android-arm64-debug` wird ausschließlich bei `workflow_dispatch` nach regulärem Gradle-Build und APK-Architekturprüfung hochgeladen (7 Tage). Automatische PR-Läufe prüfen die APK bei `full`, speichern sie aber nicht als Artefakt. `docs` erzeugt kein APK. Ein Re-run eines automatischen Laufs ändert das ursprüngliche Ereignis nicht.
-- `android-ci-reports` enthält verfügbare Gradle-Profile, JVM-/Lint-Berichte und ausgewählte Diagnose (7 Tage).
-
-### Merge-Gate und Branchschutz
-
-- Für die Integration zählt nur ein tatsächlich erfolgreicher `pull_request`-Versuch des Workflows `Android and Rust` auf dem aktuellen Integrationskandidaten: PR gegen `main`, nicht Draft, tatsächlicher PR-HEAD, aktueller Basiscommit und geprüfter temporärer Merge-Commit mit genau diesen Eltern. Scope protokolliert diese Identität. Run, Versuch und vollständige Job-Ergebnisse einschließlich `PR build=success` prüfen; fehlende oder nicht eindeutig zuordenbare Belege, Draft-/abgebrochene/übersprungene Gates, manuelle Läufe gelten nicht als PR-Freigabe. Bei docs müssen Core/Android übersprungen, bei full erfolgreich sein. Nach Änderungen oder Basiswechsel neu prüfen; keine Wiederverwendung alter CI für neue Commits.
-- Für `main` gilt ein aktiver Branchschutz ohne Administrator-/App-Bypass: PR erforderlich, Statuscheck `PR build` aus GitHub Actions erforderlich, aktuelle Basis (strict/up-to-date), keine Force-Pushes oder Löschung. Keine verpflichtenden menschlichen Approvals oder Merge Queue nötig. Konfiguration unter [Settings → Rules](https://github.com/Justify87/ladies-explorer-android/rules). PR-Gate und aktuelle Basis zusätzlich gemäß AGENTS verifizieren. Bei nicht nachweisbarem Schutz keine sichere Integration behaupten; Eigentümer auf die notwendige Konfiguration hinweisen.
-- Nach geschütztem Merge integrierten Git-Tree mit geprüftem Kandidaten vergleichen und Roadmap-Zustand kontrollieren; keine zusätzliche CI allein für den Merge. Bei Abweichung Integration nicht als verifiziert melden und Ursache klären. Manuelle APK-Builds auf `main` bleiben auch zur Cache-Pflege verfügbar; keine automatische zusätzliche APK-Verteilung.
+Auslöser, schmale Dispatch-Läufe (`scope`, `test_filter`), `docs`-/`full`-Klassifizierung, Artefakte, Merge-Gate und Branchschutz regelt ausschließlich [WORKFLOWS](.project/WORKFLOWS.md).
 
 ### Build-Caches
 
@@ -74,7 +53,7 @@ Gradle Enhanced Caching und getrennte Host-/Android-Rust-Caches werden verwendet
 
 ### Optionale CI-Diagnose
 
-Optionale Diagnosewerkzeuge, ausschließlich explizit manuell (beide Inputs standardmäßig false):
+Optionale Diagnosewerkzeuge, ausschließlich per manuellem Start (beide Inputs standardmäßig false; zulässige Scopes: [WORKFLOWS §2](.project/WORKFLOWS.md#2-schmale-ci-iteration-githubworkflowsandroidyml)):
 
 - `verify_native_cache=true`: [Native Cache-Probe](tools/verify-native-cache.sh) mit separatem Checkout, Wiederherstellung, Bytevergleich und Input-Invalidierungen; gemeinsamer Probe-Cache schreibgeschützt.
 - `measure_android_build=true`: [Build-Messung](tools/measure-android-build.sh) mit Gradle-Cache-Key- und Cargo-Fingerprint-Diagnostik, Kotlin-/Gradle-Berichten und isoliertem Configuration-Cache-Experiment.
@@ -101,9 +80,9 @@ python3 tools/check_architecture.py
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug -Pladies.abis=arm64-v8a --stacktrace --continue --profile
 ```
 
-Die CI prüft die in [ARCHITECTURE.md](docs/ARCHITECTURE.md#automatisierte-architekturverträge) beschriebenen Architekturverträge im bestehenden Core-Job und am tatsächlich erzeugten ARM64-Debug-APK vor dem Upload. Lokal nach dem Build: `python3 tools/check_architecture.py --apk app/build/outputs/apk/debug/app-debug.apk --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" --aapt2 /pfad/zum/sdk/build-tools/version/aapt2`. Prüfgrenzen und konkrete Regeln stehen im verlinkten Architekturvertrag.
+Die CI prüft die in [ARCHITECTURE.md](.project/ARCHITECTURE.md#10-automatisierte-architekturverträge) beschriebenen Architekturverträge im bestehenden Core-Job und am tatsächlich erzeugten ARM64-Debug-APK vor dem Upload. Lokal nach dem Build: `python3 tools/check_architecture.py --apk app/build/outputs/apk/debug/app-debug.apk --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" --aapt2 /pfad/zum/sdk/build-tools/version/aapt2`. Prüfgrenzen und konkrete Regeln stehen im verlinkten Architekturvertrag.
 
-Eine grüne CI beweist keine funktionierende reale Website-Suche oder native Geräte-UX. Geräteprüfaufgaben werden nach der [Merge-Regel](docs/ROADMAP.md#pflege) abgeschlossen; nach Installation unter Einstellungen Datenbankstatus (Schema v3) kontrollieren.
+Eine grüne CI beweist keine funktionierende reale Website-Suche oder native Geräte-UX. Geräteprüfaufgaben werden nach der [Geräte-Merge-Regel](.project/WORKFLOWS.md#1-pr--und-branch-lebenszyklus) abgeschlossen; nach Installation unter Einstellungen Datenbankstatus (Schema v3) kontrollieren.
 
 ## Lokale Diagnose
 
@@ -121,20 +100,22 @@ python3 tools/m05-reference.py /tmp/m05-reference --clock 2026-11-18T12:00:00+00
 (cd rust && M05_REFERENCE_DB=/tmp/m05-reference/ladies.sqlite cargo test --workspace --locked m05_native_reference_fixture -- --ignored)
 ```
 
-Acht künstliche Personen, neun Inserate, 18 Snapshots, Präferenz-/Favorit-Kombinationen, geometrische Medien, example.invalid; `scenarios.json` enthält stabile IDs und Szenarien. Aktuelle Watchlist: Uhrzeit weglassen. Der opt-in-Rust-Test öffnet diese native Datenbank und prüft Schema, Medienpfad, Präferenz, Notiz, Snapshot-Anzahl und Fremdschlüssel, keine Geräte-UI. Zielverzeichnis neu, keine echten Daten überschreiben; ausschließlich Testdaten. Spezifische Regressionsverträge: [ARCHITECTURE](docs/ARCHITECTURE.md#automatisierte-architekturverträge), visuelle Prüfung: [DESIGN](docs/DESIGN.md#prüfung-und-gestaltungsspielraum).
+Acht künstliche Personen, neun Inserate, 18 Snapshots, Präferenz-/Favorit-Kombinationen, geometrische Medien, example.invalid; `scenarios.json` enthält stabile IDs und Szenarien. Aktuelle Watchlist: Uhrzeit weglassen. Der opt-in-Rust-Test öffnet diese native Datenbank und prüft Schema, Medienpfad, Präferenz, Notiz, Snapshot-Anzahl und Fremdschlüssel, keine Geräte-UI. Zielverzeichnis neu, keine echten Daten überschreiben; ausschließlich Testdaten. Spezifische Regressionsverträge: [ARCHITECTURE](.project/ARCHITECTURE.md#10-automatisierte-architekturverträge), visuelle Prüfung: [DESIGN](DESIGN.md#7-prüfung-und-gestaltungsspielraum).
 
 ## Dokumentation
 
 | Dokument | Zuständigkeit |
 | --- | --- |
-| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Native Architektur, SQLite, Identität, Historie, Medien, UI-Datenflüsse |
-| [ROADMAP.md](docs/ROADMAP.md) | Einziges Register offener Aufgaben |
-| [DESIGN.md](docs/DESIGN.md) | Übergreifender UI-/UX- und Designvertrag |
-| [PRODUCT.md](docs/PRODUCT.md) | Produkt, Features, fachliches Soll und Grenzen |
+| [ARCHITECTURE.md](.project/ARCHITECTURE.md) | Native Architektur, SQLite, Identität, Historie, Medien, UI-Datenflüsse |
+| [ROADMAP.md](.project/ROADMAP.md) | Einziges Register offener Aufgaben |
+| [DESIGN.md](DESIGN.md) | Übergreifender UI-/UX- und Designvertrag |
+| [PRODUCT.md](.project/PRODUCT.md) | Produkt, Features, fachliches Soll und Grenzen |
+| [WORKFLOWS.md](.project/WORKFLOWS.md) | PR-Lebenszyklus, CI-Iteration und Merge-Gate |
+| [DECISIONS.md](.project/DECISIONS.md) | Festgelegte Architektur- und Produktentscheidungen |
 | [AGENTS.md](AGENTS.md) | Ausführungs-Harness für Agenten |
 
 Bei fachlichen Änderungen die zuständige Dokumentation im selben PR aktualisieren. Historische Meilensteinberichte sind über Git verfügbar. Keine zusätzlichen parallelen Spezifikationen.
 
 ## Lizenz
 
-Apache-2.0; [LICENSE](LICENSE), [NOTICE](NOTICE). Attribution und native Weiterverteilungspflichten siehe NOTICE; etwaige offene Lizenzklärungen stehen im [Arbeitsregister](docs/ROADMAP.md).
+Apache-2.0; [LICENSE](LICENSE), [NOTICE](NOTICE). Attribution und native Weiterverteilungspflichten siehe NOTICE; etwaige offene Lizenzklärungen stehen im [Arbeitsregister](.project/ROADMAP.md).

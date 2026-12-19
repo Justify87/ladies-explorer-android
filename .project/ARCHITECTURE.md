@@ -1,8 +1,12 @@
 # Architektur
 
-Die App ist eine eigenständige lokale Android-Anwendung mit einer APK. Kotlin/Compose (Material 3) verantwortet Darstellung, Navigation, Interaktion und Lebenszyklus; der Rust-Core ist die fachliche Autorität für Quellverarbeitung, Identität, Mutation und SQLite. Die typisierte Grenze bildet beim Gradle-Build generiertes UniFFI/JNA. Kein Server, WebView-Port, Python-/Flask-/Node-Runtime, Cloud-Backend oder zweiter fachlicher Datenstore.
+Technischer Soll-Vertrag der App: verbindliche Grenzen, Komponenten, Datenflüsse und automatisierte Architekturprüfungen.
 
-## Verbindliche Grenzen
+**Index:** §1 Verbindliche Grenzen | §2 Systemübersicht | §3 Domäne und Persistenz | §4 Quellzugriff und Medien | §5 Oberfläche und Navigation | §6 Gespeicherte Personen und Suchen | §7 Operations- und Konsistenzmodell | §8 Diagnoseinfrastruktur | §9 Karte und Sicherheitsgrenzen | §10 Automatisierte Architekturverträge
+
+## §1 Verbindliche Grenzen
+
+Die App ist eine eigenständige lokale Android-Anwendung mit einer APK. Kotlin/Compose (Material 3) verantwortet Darstellung, Navigation, Interaktion und Lebenszyklus; der Rust-Core ist die fachliche Autorität für Quellverarbeitung, Identität, Mutation und SQLite. Die typisierte Grenze bildet beim Gradle-Build generiertes UniFFI/JNA. Kein Server, WebView-Port, Python-/Flask-/Node-Runtime, Cloud-Backend oder zweiter fachlicher Datenstore.
 
 **Verbindliche technische Invarianten (einschließlich ARC-01–08):**
 - Rust-Core und seine SQLite-Persistenz besitzen fachliche Datenhoheit. Kotlin/Compose verantwortet UI und Lifecycle; die generierte, typisierte UniFFI-Grenze verbindet beide.
@@ -10,9 +14,9 @@ Die App ist eine eigenständige lokale Android-Anwendung mit einer APK. Kotlin/C
 - Fachlicher Commit, UI-Admission und tatsächliches Ende einer nativen Operation sind getrennt.
 - Keine zweite fachliche Queue, Datenbank, Profilimplementierung oder Quellen-HTTP-Schicht. Generierte Bindings nicht manuell ändern; Integritäts- und Fachverträge erhalten.
 
-**Refaktorierbarer Ist-Stand:** Die folgenden Komponenten, Klassen und Datenflüsse beschreiben die gegenwärtige Implementierung, keine erzwungene ViewModel-/Gradle-Modularisierung. Verbindliche Grenzen bleiben unverändert. Umgang mit Änderungen: [AGENTS](../AGENTS.md#architektur--und-designvertrag); fachliches Soll: [PRODUCT](PRODUCT.md); UI-/UX-Soll: [DESIGN](DESIGN.md).
+**Refaktorierbarer Ist-Stand:** Die folgenden Komponenten, Klassen und Datenflüsse beschreiben die gegenwärtige Implementierung, keine erzwungene ViewModel-/Gradle-Modularisierung. Verbindliche Grenzen bleiben unverändert.
 
-## Systemübersicht
+## §2 Systemübersicht
 
 ```text
 Android · MainActivity / LadiesApplication
@@ -41,13 +45,13 @@ Externe Intents ── Dialer / WhatsApp / Originalprofil
 | Persistenz | `schema.rs` verwaltet natives Schema und interne Schemaentwicklung. |
 | Diagnose | `diagnostics.rs`, `http_capture.rs`, `DiagnosticEventQueue`, CoreStore und Diagnoseprovider. |
 
-Codepfade: [Android](../app/src/main/java/de/justify87/ladiesexplorer), [Rust](../rust/ladies-core/src). Herkunft und Lizenzen: [NOTICE](../NOTICE). UI/UX: [DESIGN](DESIGN.md); Anforderungen: [PRODUCT](PRODUCT.md). Offene Aufgaben: ausschließlich [ROADMAP](ROADMAP.md). Abgeschlossene Arbeiten und Prüfbelege verbleiben in Git und den zugehörigen PRs.
+Codepfade: [Android](../app/src/main/java/de/justify87/ladiesexplorer), [Rust](../rust/ladies-core/src). Herkunft und Lizenzen: [NOTICE](../NOTICE).
 
-## Domäne und Persistenz
+## §3 Domäne und Persistenz
 
 ### Identität und Quellenhoheit
 
-Person ist die kanonische Identität gemäß [PRODUCT](PRODUCT.md#personen-identität-und-historie).
+Person ist die kanonische Identität gemäß [PRODUCT](PRODUCT.md#5-personen-identität-und-historie).
 - `(source, external_profile_id)` und `(source, external_listing_id)` sind eindeutig; Zuordnungen nicht stillschweigend verändern.
 - Quellsnapshots, Beobachtungen und Nutzerzustand getrennt persistieren.
 
@@ -67,7 +71,7 @@ Person ist die kanonische Identität gemäß [PRODUCT](PRODUCT.md#personen-ident
 
 ### SQLite-Vertrag
 
-- **Ablage/Identität:** App-private Datenbank `filesDir/ladies.sqlite`; `user_version = 3` und `application_id = 0x4C445850` (LDXP). Eigenständiger Android-Datenbestand ohne nutzerseitige Übernahme gemäß [PRODUCT](PRODUCT.md#produktziel-und-grenzen).
+- **Ablage/Identität:** App-private Datenbank `filesDir/ladies.sqlite`; `user_version = 3` und `application_id = 0x4C445850` (LDXP). Eigenständiger Android-Datenbestand ohne nutzerseitige Übernahme gemäß [PRODUCT](PRODUCT.md#1-produktziel-und-grenzen).
 - **Schemafreigabe:** Installation und interne Schemaentwicklung transaktional vor Store-Freigabe. Bestehende native v1/v2/v3 müssen dem jeweiligen kanonischen Schema entsprechen; interne Migration auf v3 einschließlich Tabellen, Indizes, Triggern und Fremdschlüsselprüfung vor Commit validieren.
 - **Ungültige Schemata:** Fremde IDs, unerwartete unversionierte Tabellen, Schemaabweichungen oder unbekannte neuere Versionen erzeugen typisierte Fehler. Die exakt bekannte Demo mit `scaffold_notes` ist ein unterstützter technischer Migrationsfall; echte Nutzerdaten nicht implizit löschen.
 - **Connection:** `foreign_keys=ON` je Verbindung; Rust-Mutex schützt die Connection. Öffentliche Mutationen nutzen parametrisierte SQL-Anweisungen und Transaktionen.
@@ -89,11 +93,11 @@ Person ist die kanonische Identität gemäß [PRODUCT](PRODUCT.md#personen-ident
 
 **Expliziter Merge / native Commit-Autorität:**
 1. Gemeinsamer Identitätsvorgang bindet Listing, erwarteten Source-Owner, gerenderten Kontext und Kandidat. UI-Admission schützt betroffene ungespeicherte Entwürfe.
-2. Rust validiert Owner und aktuelle Evidenz in **derselben Transaktion**. Widersprüchliche explizite LIKE-/DISLIKE- oder `repeat_interest`-Werte verhindern den Merge atomar; weitere Fachbedingungen: [PRODUCT](PRODUCT.md#personen-identität-und-historie).
+2. Rust validiert Owner und aktuelle Evidenz in **derselben Transaktion**. Widersprüchliche explizite LIKE-/DISLIKE- oder `repeat_interest`-Werte verhindern den Merge atomar; weitere Fachbedingungen: [PRODUCT](PRODUCT.md#5-personen-identität-und-historie).
 3. `NONE` beziehungsweise `UNKNOWN` übernehmen den bekannten Wert; Favoriten werden per OR vereinigt und nichtleere gespeicherte Notizen zusammengeführt. Nutzerzustand, Inserate, Quellprofile, Kennungen, Begegnungen und Historie bleiben erhalten; historische Personen-IDs in `identity_events` bestehen fort.
 4. Nach bestätigt erfolgreichem Commit betroffene lokale Projektionen, Entwürfe, Dialoge und Swipe-Slots invalidieren beziehungsweise neu lesen. Ein durch Lifecycle-Stop widerrufener, weiterhin geöffneter Detailkontext übernimmt den bestätigten neuen Owner beim Commit und liest bei Resume lokal; ein durch Back geschlossener Kontext bleibt geschlossen. Bei anschließendem Readfehler die Mutation **nicht** wiederholen.
 
-## Quellzugriff und Medien
+## §4 Quellzugriff und Medien
 
 ### Netzwerkgrenze
 
@@ -111,7 +115,7 @@ Alle app-internen HTTP(S)-Anfragen an ladies.de, APIs, Subdomains und zugehörig
 - Explizites Nullsignal beziehungsweise behandelter erster HTTP-404-Fall: `partial=false`, `radius_verified=false`. Weder daraus noch aus unbestätigter Radiusangabe einen bestätigten Delta-Nulltreffer ableiten.
 - Fehlende Radiusangabe regulärer Seiten: `partial=true`, `radius_verified=false`, `distance_searched=NULL`.
 - Radiusabweichung auf Seite 1: Fehler; später: Teilresultat.
-- Reguläre Pagination verwendet die belegte Quellseitenzahl; ohne diese höchstens einen Seite-2-Probeabruf, um sie zu bestimmen. Abweichende `currentPage`, widersprüchliche Seiten-/Count-Metadaten, ausbleibender Fortschritt (keine neue Anzeigen-ID), fehlende erwartete Folgeseite oder erreichte interne Request-Schutzgrenze ergeben `partial`. Da jede weitere reguläre Seite mindestens eine neue Anzeigen-ID liefern muss, begrenzt ein belegter `advertCount` die Abrufe zusätzlich auf Count plus eine mögliche Übergangsseite. 1.024 Seiten sind ein defensiver interner Notstopp für unplausibel große, untrusted Metadaten, keine behauptete Quellgrenze oder konfigurierbare Nutzereinstellung. Erkannter Radiusübergang ist nur bei bestätigter Vollständigkeit ein reguläres Ende. Fachliche Folgen: [PRODUCT](PRODUCT.md#suche-und-filter).
+- Reguläre Pagination verwendet die belegte Quellseitenzahl; ohne diese höchstens einen Seite-2-Probeabruf, um sie zu bestimmen. Abweichende `currentPage`, widersprüchliche Seiten-/Count-Metadaten, ausbleibender Fortschritt (keine neue Anzeigen-ID), fehlende erwartete Folgeseite oder erreichte interne Request-Schutzgrenze ergeben `partial`. Da jede weitere reguläre Seite mindestens eine neue Anzeigen-ID liefern muss, begrenzt ein belegter `advertCount` die Abrufe zusätzlich auf Count plus eine mögliche Übergangsseite. 1.024 Seiten sind ein defensiver interner Notstopp für unplausibel große, untrusted Metadaten, keine behauptete Quellgrenze oder konfigurierbare Nutzereinstellung. Erkannter Radiusübergang ist nur bei bestätigter Vollständigkeit ein reguläres Ende. Fachliche Folgen: [PRODUCT](PRODUCT.md#2-suche-und-filter).
 
 **Filter und Vorschau:**
 - Filterkatalog kanonisiert Gruppen, Aliase und Slugs; Orts-API-Schlüssel case-insensitiv mit lokalem Slug-Fallback.
@@ -125,7 +129,7 @@ Alle app-internen HTTP(S)-Anfragen an ladies.de, APIs, Subdomains und zugehörig
 - Vorhandene HTML-ID gegen erwartete ID prüfen. Relative, protokollrelative und CSS-Medienreferenzen auflösen, Reihenfolge bewahren; A- vor F-Variante derselben Foto-ID, Revisionsparameter sowie 18+-/Sterne-Marker erhalten.
 - Such-/API-/Profilstruktur und CDN-Varianten durch frühere lokale HARs und synthetische Regressionen belegt. Keine frische Sitzung/Alters-/Cloudflare-Freigabe daraus ableiten. Selektoren und Klassifikationen nur mit neuer Evidenz ändern; keine privaten HARs in Git.
 
-**Statuschecks:** Statusantworten und Delta-Commit verwenden Owner-/Versionsprüfungen unter [Gespeicherte Personen und Suchen](#gespeicherte-personen-und-suchen). Statusbatch sequenziell, mit 350 ms Pause und Cancel bei Navigation/`ON_STOP` oder Aktion; keine Inhalts-/Archivoperation. Fachliche Statussemantik in [PRODUCT](PRODUCT.md#gespeicherte-personen).
+**Statuschecks:** Statusantworten und Delta-Commit verwenden Owner-/Versionsprüfungen unter [Gespeicherte Personen und Suchen](#6-gespeicherte-personen-und-suchen). Statusbatch sequenziell, mit 350 ms Pause und Cancel bei Navigation/`ON_STOP` oder Aktion; keine Inhalts-/Archivoperation. Fachliche Statussemantik in [PRODUCT](PRODUCT.md#6-gespeicherte-personen).
 
 ### Persistentes Archiv und Anzeige
 
@@ -139,7 +143,7 @@ Alle app-internen HTTP(S)-Anfragen an ladies.de, APIs, Subdomains und zugehörig
 - **Bilder:** Coil 3 nutzt lokale Archivdateien zuerst, dann Remote-Fallback über `coil-network-core → RustImageNetworkClient → CoreStore.loadDisplayImage → UniFFI → Rust`. Vier gleichzeitige blockierende Bildanzeigeabrufe sind über den IO-Dispatcher begrenzt. Coil besitzt URL-/Revisionsschlüssel, Memory-/Disk-Cache, Dekodierung und Zusammenführung identischer Cache-Anforderungen; UniFFI überträgt begrenzte kodierte Bytes. Fehler führen zu sichtbaren Platzhaltern. Reine Anzeige archiviert nicht und schreibt nicht in SQLite.
 - **Videos:** `GalleryVideo` bindet Player, Medium und lokale Datei an den sichtbaren Galerieeintrag und RESUMED-Lifecycle. Archivdatei zuerst, sonst `CoreStore.loadDisplayVideo → UniFFI → media::display_video` mit Rust-Host-, Größen-, Timeout-, HAR- und Cancel-Vertrag. Eigener IO-Dispatcher mit Parallelität 1. Validierte MP4/WebM-Datei im App-Cache; kein neuer Archiv-/DB-Eintrag. libmpv erhält ausschließlich einen lokalen Pfad, erzwungener lavf-Container und `protocol_whitelist=file` als lavf-Option; `access-references=no`, `config=no`, `load-scripts=no`, `ytdl=no` und `autoload-files=no` sperren externe Referenzen, Konfiguration, Skripte, URL-Helfer und automatisch geladene Begleitdateien. Wiedergabeverhalten gemäß DESIGN; Hardwaredecoder soweit verfügbar. Player stoppt außerhalb der gültigen sichtbaren Projektion bzw. bei Lifecycle-/Busy-Wechsel. Surface-Freigabe nach nativer Zerstörung; erneuter Surface-Owner nur bei weiterhin gültigem Medium. `GalleryVideoFiles` nutzt validierte temporäre Dateien gemeinsam; Cachetreffer warten nicht auf den separaten Download-Mutex. Fensterpins und aktive Wiedergabeleases verhindern Verdrängung. Das Dateibudget beträgt 256 MiB, davon höchstens 208 MiB für Pins, mit 48 MiB Reserve für kalte Wiedergabe. Nur erfolgreich vorbereitete Videos behalten Fensterpins. Budgetbedingte Ablehnung der Vorbereitung lässt reguläre Wiedergabe über die Reserve zu. Cachetreffer werden auf Dateiexistenz, Größe und Containerkennung geprüft; ungültige Dateien sowie ein expliziter Retry nach Medienwiedergabefehler werden gezielt ersetzt. Eine aktive Lease wird nicht verletzt; ein Ersatz wartet begrenzt auf ihre Freigabe. Vorhandene Pins bleiben bis zur Ersetzung erhalten und werden innerhalb des Pinbudgets übernommen; bei größerem Ersatz darf die sichtbare Wiedergabe die Reserve ohne Pin nutzen. Der Vorbereitungsworker ist allein für Pin-Pruning zuständig und berücksichtigt Bestandsänderungen auch ohne neue Vorbereitungsarbeit. Ein Medienretry darf eine nicht abspielbare Archivdatei überspringen, löscht sie nicht und verbraucht den Refresh nach abgeschlossener Dateibeschaffung einmalig. Solange die reparierte Cache-Datei vorliegt, wird dieselbe abgelehnte Archivversion (Pfad, Größe, Änderungszeit) nicht erneut bevorzugt. Dateien außerhalb gültiger Fenster sind LRU-verdrängbar; fehlerhafte Dateien und verwaiste Dateien nach Prozessneustart werden bereinigt.
 
-## Oberfläche und Navigation
+## §5 Oberfläche und Navigation
 
 `ShellRoute` und `LadiesApp` besitzen Root-Navigation gemäß DESIGN; Entdecken-Modi und Settings-Untermenüs sind lokale, separat wiederherstellbare Routen. Back aus einem Settings-Untermenü kehrt zuerst zur Einstellungsübersicht zurück. `ShellRoute` hält den Grid-/Kartenursprung für die reguläre Swipe-Profilöffnung; `SaveableStateHolder` erhält den Rückkehrzustand. Listing-/Owner- und Surface-Admission binden den Einstieg an die gültige Mitgliedschaft. Standalone-Profile überlagern die Root-Navigation und behalten den tatsächlichen Ursprung. Status und Back werden vom zuständigen Owner koordiniert; reine Status-Reads sperren Navigation nicht.
 
@@ -152,20 +156,20 @@ Alle app-internen HTTP(S)-Anfragen an ladies.de, APIs, Subdomains und zugehörig
 - Der Suchabbruch aus Filtern, Grid und Swipe bindet die gerenderte Ansichtsgeneration und die native Vorgangs-ID des laufenden Suchversuchs, bei Swipe zusätzlich die sichtbare Swipe-Session. Nur die aktuelle sichtbare, noch nicht abbrechende Suche darf den nativen Abbruch signalisieren. Der neue Suchstart widerruft alte Abbruch-Callbacks auch nach Fehler oder Abbruch; Lifecycle-Cleanup und native Drain-Grenze bleiben unabhängig.
 - Die Grid-/Karten-Schnellwahl bindet die gerenderte Oberfläche, Ansichtsgeneration und den ausgeführten Run, ohne aktiven Run den gerenderten Entwurf. Veraltete Callbacks erreichen keinen neuen Quellabruf; der Beginn eines Suchlaufs widerruft alte Aktionen auch bei Fehler oder Abbruch. Alle Modi nutzen denselben Suchpfad.
 - Die reguläre Suche liefert über UniFFI ausschließlich Laufmetadaten (`SearchResponse`); gespeicherte Suchläufe melden Erfolg oder Fehler, ihre Karten und Delta-Verarbeitung bleiben nativ. Rust liefert `activeSearchCards` in Positions-/ID-Reihenfolge mit aktuellen Owner-/Präferenz-/Favoritenzuordnungen. Grid liest diese aktive Ergebnismenge, **nicht** die bereits konsumierte Swipe-Queue. Die zwei globalen Ausblendungen gehören wie Replay-Likes zu den lokalen Android-Explorer-Einstellungen. `CoreStore` liest sie beim Start unabhängig vom Suchstandard; `GlobalResultVisibility.effective` kombiniert sie per ODER mit `SearchResponse.local` vor dem nativen Mitgliedschaftsread. Initialer Run, lokale Reprojektion und Run-bezogener Filtermatch nutzen dieselbe Kombination; der native `LocalVisibility`-Vertrag bleibt maßgeblich. Keine Änderung der gespeicherten Definitionen, Run-Filter, SavedPeople- oder SavedSearch-Projektionen. Ein zugelassener Einstellungswechsel widerruft alte Deck-/Aktionsgenerationen und löst die vorhandene lokale Reprojektion einschließlich Kartenmitgliedschaft aus; keine erneute Quellsuche. Beim Wechsel der globalen Regel ist der aktive Ergebnisbestand bis zur gültigen lokalen Publikation nicht sichtbar oder für Profilöffnungen zugelassen. Readfehler melden unbekannte lokale Treffer statt eines bestätigten Null-Counts.
-- Neutraler Startbestand verwendet Präferenz `NONE`; `DiscoverUiState.localCards` hält das lokal geladene Mitgliedschaftsfenster unabhängig von der Deck-Traversierung. `discoveryMembership` ist der gemeinsame Zugriff für die drei Modi. Ein expliziter Grid-/Karteneinstieg fokussiert das gültige Listing im bestehenden `SwipeSession` ohne künstliche Entscheidung oder Reset. Im aktiven Run bestimmen natives Filterergebnis, sessionlokale Traversierung und Replay-Likes-Policy gemeinsam zulässige Swipe-Karten. Fachvertrag: [PRODUCT](PRODUCT.md#entdecken-und-entscheidungen).
+- Neutraler Startbestand verwendet Präferenz `NONE`; `DiscoverUiState.localCards` hält das lokal geladene Mitgliedschaftsfenster unabhängig von der Deck-Traversierung. `discoveryMembership` ist der gemeinsame Zugriff für die drei Modi. Ein expliziter Grid-/Karteneinstieg fokussiert das gültige Listing im bestehenden `SwipeSession` ohne künstliche Entscheidung oder Reset. Im aktiven Run bestimmen natives Filterergebnis, sessionlokale Traversierung und Replay-Likes-Policy gemeinsam zulässige Swipe-Karten. Fachvertrag: [PRODUCT](PRODUCT.md#3-entdecken-und-entscheidungen).
 
 **Entscheidung:**
 - `SwipeSession` hält Traversierung/Undo-Records, keinen zweiten fachlichen Store.
 - Geste und Rail teilen dieselbe gerenderte Admission und native CAS-Präferenzoperation; Queue-Projektion ist autoritativ.
 - Grid-Geste und zugängliche Aktionen binden gerenderten Listing-/Owner-/Präferenz- und Run-Snapshot samt Aktionsgeneration und nutzen dieselbe native CAS-Präferenzoperation. Kein Grid-Hide oder Deck-Visit. Die stabile Listing-Kachel animiert native Lazy-Grid-Mitgliedschaftsänderungen; der gerenderte Action-Snapshot widerruft Gesten und Clickables unabhängig von der Medienkomposition. Run-/Sichtbarkeitswechsel und unbekannte Mitgliedschaft verwerfen alte Animationslayer statt alte Karten auszublenden; temporäre Lade-/Fehlerzeilen ersetzen den gültigen Scrollanker nicht. Ein einzelnes `GridUndoReceipt` bindet den bestätigten Vorher-/Nachher-Zustand an Run, Listing und Owner; Undo nutzt den vorhandenen CAS-Rückschreibvertrag ohne Deck-Traversierung. Grid verlassen, erfolgreicher neuer Run oder konkurrierende Mutationen widerrufen das Receipt. Fehlgeschlagenes Undo widerruft das Receipt und reconciliert den Bestand; kein automatisches Wiederholen.
-- Fehler, Commit und Kontext: [Operationsmodell](#operations--und-konsistenzmodell) und PRODUCT.
+- Fehler, Commit und Kontext: [Operationsmodell](#7-operations--und-konsistenzmodell) und PRODUCT.
 
 **Unabhängige Projektionen:**
 - `DiscoveryProjectionPublisher` aktualisiert lokale Entdecken-/Grid- und Saved-People-Projektionen mit getrennter Fehlerbehandlung und gemeinsamer Gültigkeitsprüfung.
 - Lokale Grid-Pagination bindet manuellen und automatischen Callback an den gerenderten Cursor und die Aktionsgeneration. Nur die sichtbare Grid-Ansicht ohne aktiven Suchlauf oder konkurrierende Operation darf nachladen; die Admission widerruft alte Callbacks auch bei anschließendem Readfehler. Nach einem zugelassenen Swipe-Skip kann dieselbe lokale Lesefunktion ohne Grid-Callback nachladen. Die bestehende Projektionsepoch schützt die Publikation; kein automatischer Grid-Retry nach Readfehler.
 - Der manuelle Grid-Refresh bindet den gerenderten ausgeführten Run (oder lokalen Startbestand) und die Aktionsgeneration. Nur die sichtbare, nicht beschäftigte Ansicht darf vor I/O alte Aktionen widerrufen und den gemeinsamen lokalen Projektionsread auslösen; laufende lokale Pagination darf über die bestehende Projektionsepoch ersetzt werden. Fehler bleiben explizit erneut ladbar; interne Reprojektionen bleiben unabhängig.
 - Präsenz/Alter aus vorhandener eindeutiger Quellen-/Snapshot-Evidenz, keine dekorativen Profilanfragen.
-- Karte projiziert die gemeinsame Listing-Mitgliedschaft: [Karte und Sicherheitsgrenzen](#karte-und-sicherheitsgrenzen).
+- Karte projiziert die gemeinsame Listing-Mitgliedschaft: [Karte und Sicherheitsgrenzen](#9-karte-und-sicherheitsgrenzen).
 
 ### Gemeinsame Profilarchitektur
 
@@ -176,7 +180,7 @@ Alle app-internen HTTP(S)-Anfragen an ladies.de, APIs, Subdomains und zugehörig
 - Swipe: aktuelles plus höchstens fünf Folgeprofile ohne zusätzliche Archivierung; Current-/Prefetch-Vertrag unten. Explizite Profilaktualisierung bindet den vollständigen gerenderten Profil-Token einschließlich Revision und prüft ihn unmittelbar vor Aufnahme in den vorhandenen priorisierten Profilread erneut; überholte Anforderungen verfallen ohne zusätzlichen Quellenabruf. Standalone verwendet bei expliziter Aktualisierung den bestehenden Quellen-/Archivpfad innerhalb derselben Profil-Session; veraltete Tokens, laufende Reads und Archivierung sperren die erneute Aktion. Deckaktualisierung und Reset bleiben getrennte Operationen.
 
 **Oberfläche und sichtbarkeitsgebundene Reads:**
-- `ProfileShell`/`ProfileFlow` teilen Profiloberfläche, erhalten separate Navigations-/Operationskontexte. [DESIGN](DESIGN.md#profile-und-medien) bestimmt sichtbare Inhalte.
+- `ProfileShell`/`ProfileFlow` teilen Profiloberfläche, erhalten separate Navigations-/Operationskontexte. [DESIGN](../DESIGN.md#5-profile-und-medien) bestimmt sichtbare Inhalte.
 - `ProfileShell` misst im Swipe die Root-Navigation und die vollständige Discover-Kontextzeile einschließlich Abstand unabhängig von deren Platzierung. `ProfileHeroLayout` verwendet das daraus berechnete Hero-Body-Budget auch im Lesezustand. Der Hero füllt bei ausreichendem Platz den verbleibenden Viewport ohne künstlichen Detail-Peek. Die erste sichtbare Lazy-Zeile bestimmt den Lesezustand; die Root-Navigation wird dann nicht platziert und die Rail erhält ein kompaktes Budget. Zusätzliche Body-Höhe wird am Listenende gepuffert, damit die veränderte Viewportgröße den Anker nicht zurück in den Hero drückt. Die Medienvorbereitung erhält die vom Hero-Budget abgeleiteten Pixelmaße auch bei Restore außerhalb der Galerie. `ProfileFlow` setzt gemeinsame Kontakte und einen kompakten Identitätskopf nach der Galerie; Anzeigenanzahl aus der zugehörigen `PersonSummary` und optionale gültige Veröffentlichungsangabe aus dem Listing-Snapshot haben dort ihren primären Darstellungsort. Die UI formatiert belegte ISO-Datums-/Zeitwerte kompakt mit erhaltenem Quelloffset, ohne eine fehlende Zeitzone zu ergänzen; ungültige Werte bleiben ohne sichtbaren Zeitpunkt. Positive native Neuigkeits- und Videomerkmale stehen im selben Identitätskopf; fehlende positive Evidenz wird nicht als negativer Quellenstatus interpretiert. Der Quellenstatus ist keine Live-Verfügbarkeit. Beide Profilheader übernehmen die Identität, wenn der erste sichtbare Schlüssel hinter Galerie, Kontakten und Identitätszeile liegt. Swipe zeigt bei zu wenig Platz die Decision Rail inline im Scrollfluss. `ProfileShell` führt Statushinweise in beiden Kontexten über den Header und einen gemeinsamen Dialog mit eindeutig zugeordneten, kontextgebundenen Aktionen; Status-/Busy-Wechsel ändern weder Body-Budget noch Medienviewport.
 - Die Detailidentität verwendet Stadt und PLZ aus der aktiven, demselben Listing zugeordneten Snapshot-Projektion. `parse_profile` akzeptiert versteckte Ortsmetadaten nur im Adresskontext; historische Rohwerte bleiben erhalten, werden aber nicht als sichtbare Ortsangabe projiziert. Keine zusätzliche Ortsauflösung oder Fremd-Owner-Fallbacks.
 - Kontaktziele werden aus der Snapshot-Telefonnummer gemeinsam syntaktisch validiert und normalisiert. Der explizite Tap prüft den gültigen Profil-Token und Busy-Zustand; Dialer und WhatsApp verwenden ausschließlich die abgeleiteten Ziele.
@@ -199,7 +203,7 @@ Alle app-internen HTTP(S)-Anfragen an ladies.de, APIs, Subdomains und zugehörig
 ### Gesten, Präsentation und Undo
 
 **Gesten-Admission:**
-- `PhotoGestureResolver` klassifiziert denselben Hero- bzw. Grid-Karten-Pointer-Stream anhand Android-Touch-Slop, gemessener Grenzen und dominanter Achse; [Schwellen/Interaktion](DESIGN.md#gesten-und-präsentation).
+- `PhotoGestureResolver` klassifiziert denselben Hero- bzw. Grid-Karten-Pointer-Stream anhand Android-Touch-Slop, gemessener Grenzen und dominanter Achse; [Schwellen/Interaktion](../DESIGN.md#gesten-und-präsentation).
 - Native Clickables besitzen Galerie-Taps, Fokus und Semantik; interaktive Kindziele haben Vorrang. Die gemessene Favoritenfläche ist als vorderstes natives Kind exklusiv; seitliche Galerieziele bleiben außerhalb dieser Fläche vollständig wirksam; Video-Fit verwendet die native Display-Aspect-Ratio. Horizontaler Lock übernimmt den Stream; vertikales Scrollen bleibt bei der LazyColumn.
 - Mehrfinger, Fokus-/Geometrie-/Kontextwechsel, Pause, Back, Cancel oder widerrufene Touch-Intention verhindern den Commit.
 - `ProfileTouchGate` widerruft gesamten Touch-Stream bis zum letzten Up; Semantik-/Tastaturaktionen bleiben nativ. Standalone: Galerie-Taps ohne Swipe-Entscheidung.
@@ -233,9 +237,9 @@ Alle app-internen HTTP(S)-Anfragen an ladies.de, APIs, Subdomains und zugehörig
 - Die Präsentation behält das zuletzt veröffentlichte Listing/Owner bis zur kohärenten Reprojektion. Bei abweichendem vorbereitetem Filterkontext oder widerrufener Profilprojektion entfallen alte Suchübereinstimmung und fachliche Aktionsfreigabe, nicht statische Profilfelder, Galerie oder laufende Wiedergabe. Gleiche Snapshot-/Medienidentität und Viewport verwenden erfolgreiche beziehungsweise aufgeschobene Medien erneut; fehlgeschlagene Ergebnisse werden bei neuer Projektion nicht übernommen. Im selben Vorbereitungsdurchlauf sind alle Ergebnisse terminal, damit kein automatischer Retry-Loop entsteht. Externe Revision, Ownerwechsel und Pruning verwerfen auch die Präsentation. Spekulative Discovery-Reprojektion setzt keinen sichtbaren Loading-Zustand; die Deckgeneration ändert sich bei tatsächlicher Mitgliedschaftsänderung, verspätetem externem Commit oder den regulären Nutzeroperationen.
 - Hero-Geometrie und Painter entstehen gemeinsam aus dekodiertem Bild; bei explizitem Retry nutzt der Hero aktuelle Medienquellen und umgeht für diesen Request Coil-Memory-/Disk-Cache-Reads bei erlaubten Writes. Erfolgreiche Painter bleiben stabil; ausgeschöpfte Ladeversuche werden bei neuer Quelle oder Publikation erneuert. Ein anderes Medium übernimmt keinen laufenden Drag-Rücklauf. Crop nur bei mindestens 85 % erhaltener dekodierter Bildfläche; stark abweichende Formate und Videos bleiben Fit. Video zeigt die native Oberfläche erst mit gültiger Displaygröße.
 - Standalone und Swipe nutzen dieselbe Vorbereitung; Archivierung bleibt ein separater Standalone-Vorgang. Ein nachträglich verfügbarer lokaler Pfad für dasselbe Medium startet nicht den sichtbaren Painter oder Player erneut. Snapshotvergleich, Benutzerentwürfe und explizite Schreibaktionen behalten ihre eigenen Admission-Verträge.
-- Verspätete native Commits aktualisieren abhängige lokale Projektionen unabhängig von UI-Admission; Publikation nur im gültigen Kontext gemäß [Operationsmodell](#operations--und-konsistenzmodell).
+- Verspätete native Commits aktualisieren abhängige lokale Projektionen unabhängig von UI-Admission; Publikation nur im gültigen Kontext gemäß [Operationsmodell](#7-operations--und-konsistenzmodell).
 
-## Gespeicherte Personen und Suchen
+## §6 Gespeicherte Personen und Suchen
 
 ### Personen und Status
 
@@ -251,7 +255,7 @@ Alle app-internen HTTP(S)-Anfragen an ladies.de, APIs, Subdomains und zugehörig
 4. Nur bestätigte Beobachtungen – einschließlich gültiger Suchkarten als positiver `ACTIVE`-Beleg – aktualisieren Status und Statuszeit; Status-only schreibt Beobachtung und bei bestätigtem Wechsel ein Ereignis, aber keine Inhalts-/Personenreihenfolge oder Medieningestion.
 5. `SavedPeopleState` hält Fenster und sequenziellen Statusablauf. Der gerenderte Abbruch bindet die Statusversuchs-ID und Ansichtsgeneration; nur der sichtbare, laufende und noch nicht abbrechende Versuch ist zulässig. Navigation/`ON_STOP` cancelt unabhängig davon; bereits gespeicherte Teilergebnisse bleiben und werden lokal reprojiziert.
 
-Fachliche Fälle/Fehler: [PRODUCT](PRODUCT.md#gespeicherte-personen).
+Fachliche Fälle/Fehler: [PRODUCT](PRODUCT.md#6-gespeicherte-personen).
 
 ### Gespeicherte Suchen
 
@@ -274,10 +278,10 @@ Fachliche Fälle/Fehler: [PRODUCT](PRODUCT.md#gespeicherte-personen).
 - Lokale Profilmetadaten und Suchübersicht zusammen mit dem Ergebnisfenster kohärent unter derselben Connection-Sperre projizieren. Nachladen liest ein größeres Präfix derselben Such-ID, geordnet nach Position und Result-Key; ein zusätzlicher Treffer signalisiert weitere Ergebnisse. Die Quittierung bindet die prozesslokale SQLite-`total_changes`-Revision, **nicht** die Profilrevision.
 - Nach relevantem nativen Abschluss sichtbare Ergebnisfenster und die sichtbare Suchübersicht lokal aktualisieren; unsichtbare Projektionen als dirty markieren. Die Übersicht im Editor erst bei Rückkehr neu lesen; ein kohärenter Ergebnisread aktualisiert auch die Übersicht. Änderungen während eines Reads zusammenfassen.
 - List-/Window-/Actionfehler unabhängig halten. Manuelle und automatische Pagination sowie expliziter Retry/Reload binden die gerenderte Fensterinstanz und Aktionsgeneration; UI-Admission verlangt sichtbare, nicht beschäftigte und nicht dirty Ergebnisansicht. Pagination benötigt zusätzlich ein geladenes Fenster mit weiteren Treffern. Retry liest die bestehende Fenstertiefe, auch nach einem fehlgeschlagenen Read.
-- Explizites Ack nach [PRODUCT](PRODUCT.md#gespeicherte-suchen) bindet die **gerenderte Revision, Listen- oder Ergebnisansicht und deren Aktionsgeneration**; Ergebnis-Acks binden zusätzlich die konkrete Fensterinstanz. UI-Admission verwirft überholte Klicks nach Navigation, Read, Dialog und Lifecycle-Wechsel; Rust-CAS verhindert ein Ack gegen eine inzwischen neuere Revision. Bei Fehler neu lesen, nie den Write automatisch wiederholen.
-- Bereits zugelassene Ack-Operation darf nach `ON_STOP` bis zum tatsächlichen Abschluss drainieren. Weitere gemeinsame Grenzen: [Operationsmodell](#operations--und-konsistenzmodell).
+- Explizites Ack nach [PRODUCT](PRODUCT.md#7-gespeicherte-suchen) bindet die **gerenderte Revision, Listen- oder Ergebnisansicht und deren Aktionsgeneration**; Ergebnis-Acks binden zusätzlich die konkrete Fensterinstanz. UI-Admission verwirft überholte Klicks nach Navigation, Read, Dialog und Lifecycle-Wechsel; Rust-CAS verhindert ein Ack gegen eine inzwischen neuere Revision. Bei Fehler neu lesen, nie den Write automatisch wiederholen.
+- Bereits zugelassene Ack-Operation darf nach `ON_STOP` bis zum tatsächlichen Abschluss drainieren. Weitere gemeinsame Grenzen: [Operationsmodell](#7-operations--und-konsistenzmodell).
 
-## Operations- und Konsistenzmodell
+## §7 Operations- und Konsistenzmodell
 
 Datenhoheit, Gültigkeit gerenderter Aktionen/UI-Admission und tatsächliches Operationsende sind getrennt. **Rust ist Commit-Autorität.**
 
@@ -303,7 +307,7 @@ Datenhoheit, Gültigkeit gerenderter Aktionen/UI-Admission und tatsächliches Op
 - Kein unbegrenzter SaveableState pro Profil. Nach Merge aktuelles Listing möglichst erhalten, sonst sauberer Kontextwechsel; kein zusätzlicher Swipe-/Undo-Schritt.
 - Layout und Navigation erzeugen weder implizites Gelesen-Ack noch einen fachlichen Write.
 
-## Diagnoseinfrastruktur
+## §8 Diagnoseinfrastruktur
 
 ### Logs und Zeitmessung
 
@@ -325,9 +329,9 @@ Datenhoheit, Gültigkeit gerenderter Aktionen/UI-Admission und tatsächliches Op
 - HAR 1.2 verwendet reale aggregierte Zeiten und `_diagnostics` für Auslassungen, Fehler und finale URL.
 - Cookies/Auth-/Token-Header, sensitive Queryparameter, URL-Credentials sowie Fehler-URLs, Redirect/Referer maskieren. Auch maskierte Textantworten können sensibel sein.
 - Export per SAF; FileProvider nur für unveränderliche app-private Cache-Snapshots, Original nicht zugänglich. Snapshots älter als 48 h beim nächsten Export löschen.
-- Capture-Modi: [PRODUCT](PRODUCT.md#einstellungen-und-lokale-diagnose). Analyse: [README](../README.md#lokale-diagnose).
+- Capture-Modi: [PRODUCT](PRODUCT.md#9-einstellungen-und-lokale-diagnose). Analyse: [README](../README.md#lokale-diagnose).
 
-## Karte und Sicherheitsgrenzen
+## §9 Karte und Sicherheitsgrenzen
 
 ### Projektion, Karte und Lifecycle
 
@@ -354,7 +358,7 @@ Datenhoheit, Gültigkeit gerenderter Aktionen/UI-Admission und tatsächliches Op
 - Externe Aktionen ausschließlich über explizite Intents; fachliche Grenzen: [PRODUCT](PRODUCT.md).
 - Native Lizenzhinweise: [NOTICE](../NOTICE).
 
-## Automatisierte Architekturverträge
+## §10 Automatisierte Architekturverträge
 
 `tools/check_architecture.py` und seine Regressionstests sichern die folgenden Grenzen; APK-Prüfungen verwenden Android SDK apkanalyzer, AAPT2 und ZIP-Verzeichnis. Kompilierte JVM-Signaturprüfungen ergänzen statische Quellregeln.
 
@@ -376,4 +380,3 @@ Datenhoheit, Gültigkeit gerenderter Aktionen/UI-Admission und tatsächliches Op
 **Gezielte Regression nach Betroffenheit:**
 - Profil/Projektion: 0/1/200+ Cards, 0/1/12/80 Medien, partial/unverified, Offline/Timeout, Gesten/Aktionen, Cancel/Late Write, Identitäts-/Notizkonflikte, SavedSearch-Ack und unabhängige Reprojektion. Darstellung darf keine zusätzlichen Quellrequests auslösen.
 - Karte: Listing-/Owner-Zuordnung, Favoriten, Offline-Daten, positive/negative Cache-Evidenz, PLZ-/Stadt-Fallback, Migration und Cancel/Lease beim Neustart.
-- Architekturvertrag enthält keine Aufgabenstände oder Abnahmechronik.
