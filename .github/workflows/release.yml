@@ -56,6 +56,11 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "ndk;29.0.14206865"
 
+      - name: Install cargo-ndk
+        run: |
+          bash tools/install-cargo-ndk.sh
+          test "$(cargo ndk --version)" = 'cargo-ndk 4.1.2'
+
       - name: Decode signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
