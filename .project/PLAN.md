@@ -91,7 +91,7 @@ Gemeinsame Grenzen aller WOs: keine realen Quellzugriffe in Tests, keine private
 
 - **Ziel:** Drei Bewertungen plus Überspringen; Favorit ist die Stufe über Gefällt; Neutral nur als „Bewertung zurücknehmen“ im Profil (F07, F08, E3, E7).
 - **Bereiche:** `rust/ladies-core/src/schema.rs` (Migration), `discovery.rs`, `lib.rs`; `ui/SwipeProfile.kt`, `ui/DiscoveryScreen.kt`, `ui/DiscoveryGridScreen.kt`, `ui/SwipeDeckState.kt`, Profilaktionen.
-- **Auftrag:** Präferenz als ein Wert `none|dislike|like|favorite`; Schema-Migration: bisher Favorit → `favorite` (auch bei Dislike), sonst Präferenz übernehmen. „Später“ und seinen Sitzungszustand entfernen, „Überspringen“ bewertet nicht. Swipe: links Nein, rechts Gefällt, Favorit-Knopf; Grid-Aktionen gleich.
+- **Auftrag:** Präferenz als ein Wert `none|dislike|like|favorite`; Schema-Migration: bisher Favorit → `favorite` (auch bei Dislike), sonst Präferenz übernehmen. „Später“ und seinen Sitzungszustand entfernen, „Überspringen“ bewertet nicht. Swipe: links Nein, rechts Gefällt, Favorit-Knopf; Grid-Aktionen gleich. Entfernt zugleich die Swipe-/Profil-Tokens `SwipeDeckToken`, `SwipeActionToken`, `ProfileIdentityToken`, `DetailIdentityToken`, die WO-05 bewusst stehen ließ.
 - **Abnahme:** Rust-Test der Migration (alle vier Ausgangskombinationen) und der Präferenzwerte grün; JVM-Test Deck (Überspringen, Undo) grün.
 
 ### WO-08 — Eine Sichtbarkeitssteuerung im Entdecken (M3)
