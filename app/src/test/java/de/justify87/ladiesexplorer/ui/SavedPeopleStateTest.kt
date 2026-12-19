@@ -6,8 +6,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SavedPeopleStateTest {
-    private fun row(person: Long = 1L, preference: Preference = Preference.NONE, favorite: Boolean = false) =
-        SavedPersonRow(person, "Fixture", preference, favorite, null, 0u,
+    private fun row(person: Long = 1L, preference: Preference = Preference.NONE) =
+        SavedPersonRow(person, "Fixture", preference, null, 0u,
             "2026-11-22", "2026-11-22", "UNKNOWN", null, null, null, false)
 
     private fun displayed(row: SavedPersonRow) = DiscoverUiState(
@@ -30,15 +30,15 @@ class SavedPeopleStateTest {
 
     @Test fun independentWindowSizesSurviveTabAndRetry() {
         val memory = SavedWindowMemory()
-        val favorite = SavedPersonKind.FAVORITE
+        val favKind = SavedPersonKind.FAVORITE
         val like = SavedPersonKind.LIKE
         val date = SavedPersonSort.DATE
-        memory.requestMore(favorite, date, false, 50)
-        memory.requestMore(favorite, date, true, 50)
-        memory.requestMore(favorite, date, false, 50)
-        assertEquals(100u to 100u, memory.limits(favorite, date))
+        memory.requestMore(favKind, date, false, 50)
+        memory.requestMore(favKind, date, true, 50)
+        memory.requestMore(favKind, date, false, 50)
+        assertEquals(100u to 100u, memory.limits(favKind, date))
         assertEquals(50u to 100u, memory.limits(like, date))
-        assertEquals(50u to 100u, memory.limits(favorite, SavedPersonSort.NAME))
+        assertEquals(50u to 100u, memory.limits(favKind, SavedPersonSort.NAME))
     }
 
     @Test fun partialStatusBatchProjectsCommittedWritesAfterCancelAndReadFailure() = runBlocking {

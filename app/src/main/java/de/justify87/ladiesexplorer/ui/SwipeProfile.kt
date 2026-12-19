@@ -70,10 +70,10 @@ internal fun sameSwipeCard(a: DiscoveryCard?, b: DiscoveryCard?): Boolean =
     a != null && b != null && a.listingId == b.listingId && a.personId == b.personId
 
 /** A queued refresh must still target the exact rendered revision when the worker admits it. */
-internal fun swipeRefreshMatches(state: DiscoverUiState, token: SwipeActionToken, model: ProfileReadModel,
+internal fun swipeRefreshMatches(state: DiscoverUiState, target: ProfileReadModel, model: ProfileReadModel,
     card: DiscoveryCard): Boolean =
     sameSwipeCard(card, state.cards.firstOrNull()) &&
-        state.swipeToken(model) == token && currentSwipeActionCard(state, false, token) != null
+        model == target && currentSwipeProfileCard(state, false, target) != null
 
 internal data class SwipeReadPolicy(val refresh: Boolean, val allowNetwork: Boolean)
 

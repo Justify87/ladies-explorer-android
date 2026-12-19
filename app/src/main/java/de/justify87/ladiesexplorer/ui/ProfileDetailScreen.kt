@@ -26,13 +26,12 @@ internal fun ProfileDetailScreen(
     state: SearchUiState,
     notes: Map<Long, NoteEditorState>,
     noteActions: NoteEditorActions,
-    onFavorite: (ProfileIdentityToken) -> Unit,
-    onPreference: (ProfileIdentityToken, Preference) -> Unit,
-    isProfileCurrent: (ProfileIdentityToken) -> Boolean,
-    onConfirmIdentity: (ProfileIdentityToken, Long) -> Unit,
+    onPreference: (ProfileReadModel, Preference) -> Unit,
+    isProfileCurrent: (ProfileReadModel) -> Boolean,
+    onConfirmIdentity: (ProfileReadModel, Long) -> Unit,
     onCancelArchive: (Long, Long) -> Unit,
     onRetryProfile: () -> Unit,
-    onRefreshProfile: (ProfileIdentityToken) -> Unit,
+    onRefreshProfile: (ProfileReadModel) -> Unit,
     onBack: () -> Unit,
     actionsBusy: Boolean,
     touchGate: ProfileTouchGate? = null,
@@ -86,17 +85,17 @@ internal fun ProfileDetailScreen(
     val displayed = prepared?.model
     val profile = displayed?.profile
     val projectionCurrent = displayed != null && displayed == raw && prepared.filters == filters
-    val renderedToken = state.detailIdentityToken().takeIf { projectionCurrent }
-    val busy = actionsBusy || state.actionBusy || renderedToken == null
+    val renderedProfile = raw.takeIf { projectionCurrent && !state.loading }
+    val busy = actionsBusy || state.actionBusy || renderedProfile == null
     val detailListState = rememberLazyListState()
     val heroVisible by remember(detailListState) { derivedStateOf { profileHeroVisible(detailListState, "media") } }
     var photoRequest by remember { mutableIntStateOf(0) }
     val identity = displayed?.let { heroIdentity(it.profile, it.identity, it.fromArchive,
         it.media.any { medium -> medium.kind == "VIDEO" } || it.identity.hasVideo,
-        it.person.preference, it.person.favorite) }
+        it.person.preference) }
     var selectedMedia by remember(state.profileSessionId, owner) { mutableStateOf<ProfileMediaItem?>(null) }
     var fullImage by remember(state.profileSessionId, owner) { mutableStateOf<ProfileMediaItem?>(null) }
-    var galleryMenu by remember(state.profileSessionId, owner, renderedToken, selectedMedia?.presentationKey()) { mutableStateOf(false) }
+    var galleryMenu by remember(state.profileSessionId, owner, renderedProfile, selectedMedia?.presentationKey()) { mutableStateOf(false) }
     val latestSelected by rememberUpdatedState(selectedMedia)
     fullImage?.takeIf { item -> displayed?.media?.any { it.presentationKey() == item.presentationKey() } == true }
         ?.let { ProfileImageDialog(it) { fullImage = null } }
@@ -116,7 +115,7 @@ internal fun ProfileDetailScreen(
         if (actionsBusy || state.actionBusy) add(ProfileNotice("Wird verarbeitet", "Profilaktion wird verarbeitet."))
     }
     ProfileShell(modifier, detailListState, "media", hasRail = false, notices = notices,
-        noticeOwner = listOf(state.profileSessionId, renderedToken, state.retryProfileListingId, state.profileArchiveAttempt),
+        noticeOwner = listOf(state.profileSessionId, renderedProfile, state.retryProfileListingId, state.profileArchiveAttempt),
         header = { presentation, compactNotice, onNotice ->
             Row(Modifier.fillMaxSize().padding(start = ShellMetrics.gap, end = shellContentInset()),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -133,16 +132,16 @@ internal fun ProfileDetailScreen(
                     ShellIconButton(onClick = { galleryMenu = true }) { Icon(Icons.Default.MoreVert, "Profilaktionen") }
                     DropdownMenu(expanded = galleryMenu, onDismissRequest = { galleryMenu = false }) {
                         DropdownMenuItem(text = { Text("Profil aktualisieren") }, enabled = !busy && !state.loading && !state.archiving,
-                            onClick = { galleryMenu = false; renderedToken?.takeIf(isProfileCurrent)?.let(onRefreshProfile) })
+                            onClick = { galleryMenu = false; renderedProfile?.takeIf(isProfileCurrent)?.let(onRefreshProfile) })
                         DropdownMenuItem(text = { Text("Vollständige Profilinformationen") },
                             onClick = { galleryMenu = false; info = true })
                         selectedMedia?.takeIf { it.kind == "IMAGE" }?.let { item ->
                             DropdownMenuItem(text = { Text("Bild groß anzeigen") }, enabled = !busy,
-                                onClick = { galleryMenu = false; if (latestSelected == item && renderedToken?.let(isProfileCurrent) == true) fullImage = item })
+                                onClick = { galleryMenu = false; if (latestSelected == item && renderedProfile?.let(isProfileCurrent) == true) fullImage = item })
                         }
                         displayed.identity.profileUrl?.let { url ->
                             DropdownMenuItem(text = { Text("Originalprofil öffnen") }, enabled = !busy,
-                                onClick = { galleryMenu = false; if (renderedToken?.let(isProfileCurrent) == true) openExternal(context, url) })
+                                onClick = { galleryMenu = false; if (renderedProfile?.let(isProfileCurrent) == true) openExternal(context, url) })
                         }
                     }
                 }
@@ -151,15 +150,16 @@ internal fun ProfileDetailScreen(
     ) { presentation ->
         SideEffect { heroSize = presentation.heroViewport }
         ProfileFlow(state = detailListState, model = displayed, filters = filters,
-            token = renderedToken, actionsBusy = busy, notes = notes, noteActions = noteActions,
+            profile = renderedProfile, actionsBusy = busy, notes = notes, noteActions = noteActions,
             isProfileCurrent = isProfileCurrent, onConfirmIdentity = onConfirmIdentity,
             modifier = Modifier.fillMaxSize(), paddedDetails = true, photoRequest = photoRequest,
             onGallerySelection = { selectedMedia = it }, encounters = encounters, prices = prices,
             preparedPanels = prepared?.panelsFor(filters, projectionCurrent),
             afterHeading = {
                 if (profile != null) item(key = "actions") {
-                    ProfileActionRail(displayed.person, busy, onFavorite = { renderedToken?.let(onFavorite) },
-                        onPreference = { preference -> renderedToken?.let { onPreference(it, preference) } })
+                    ProfileActionRail(displayed.person, busy) { preference ->
+                        renderedProfile?.let { onPreference(it, preference) }
+                    }
                 }
                 state.mediaArchive?.takeIf { it.failed > 0u || it.deferred > 0u }?.let { report ->
                     item(key = "archive-report") {
@@ -179,8 +179,14 @@ internal fun ProfileDetailScreen(
                             mediaRevision = prepared?.publicationToken,
                             presentationOwner = owner,
                             videoPlaybackEnabled = started && !state.actionBusy && !actionsBusy,
-                            actionToken = renderedToken, actionsEnabled = !busy,
-                            isCurrent = { renderedToken?.let(isProfileCurrent) == true },
+                            profile = renderedProfile, actionsEnabled = !busy,
+                            isCurrent = { renderedProfile?.let(isProfileCurrent) == true },
+                            preference = displayed?.person?.preference,
+                            onFavorite = {
+                                renderedProfile?.let {
+                                    onPreference(it, if (it.person.preference == Preference.FAVORITE) Preference.LIKE else Preference.FAVORITE)
+                                }
+                            },
                             compact = presentation.budget.compactGallery,
                             touchGate = touchGate,
                             playbackVisible = heroVisible)

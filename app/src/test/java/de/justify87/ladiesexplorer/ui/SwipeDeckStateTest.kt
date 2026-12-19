@@ -13,20 +13,18 @@ class SwipeDeckStateTest {
         val state = DiscoverUiState(cards = listOf(current, card(5)), activeRunId = 2L,
             swipeSessionId = 8L, loading = false)
         val model = fixtureSwipe(4L, 1L)
-        val token = requireNotNull(state.swipeToken(model))
-        assertTrue(swipeRefreshMatches(state, token, model, current))
-        assertFalse(swipeRefreshMatches(state, token, model.copy(revision = model.revision + 1), current))
-        assertFalse(swipeRefreshMatches(state.copy(swipeSessionId = 9L), token, model, current))
-        assertFalse(swipeRefreshMatches(state.copy(busy = true), token, model, current))
-        assertFalse(swipeRefreshMatches(state.copy(cards = listOf(card(4, 7))), token, model, current))
-        assertFalse(swipeRefreshMatches(state, token, model, card(5)))
+        assertTrue(swipeRefreshMatches(state, model, model, current))
+        assertFalse(swipeRefreshMatches(state, model, model.copy(revision = model.revision + 1), current))
+        assertFalse(swipeRefreshMatches(state.copy(busy = true), model, model, current))
+        assertFalse(swipeRefreshMatches(state.copy(cards = listOf(card(4, 7))), model, model, current))
+        assertFalse(swipeRefreshMatches(state, model, model, card(5)))
     }
 
     @Test fun activeQueuePreservesRunOrderAndDeduplicatesCanonicalPeople() {
         val rows = listOf(card(4, 1), card(5, 1), card(2, preference = Preference.LIKE),
-            card(3, preference = Preference.DISLIKE))
+            card(6, preference = Preference.FAVORITE), card(3, preference = Preference.DISLIKE))
         val session = SwipeSession()
-        assertEquals(listOf(4L, 2L, 3L), session.queue(rows, true).map { it.listingId })
+        assertEquals(listOf(4L, 2L, 6L, 3L), session.queue(rows, true).map { it.listingId })
         session.replayLikes = false
         assertEquals(listOf(4L, 3L), session.queue(rows, true).map { it.listingId })
         assertEquals(listOf(4L), session.queue(rows, false).map { it.listingId })
@@ -44,14 +42,45 @@ class SwipeDeckStateTest {
         assertNull(session.last)
     }
 
-    @Test fun skipAndResetDoNotWritePreferencesAndMergeDoesNotRepeatVisitedListing() {
+    @Test fun skipAndResetDoNotWritePreferencesAndSkippedCardReappearsAfterReset() {
         val session = SwipeSession()
-        session.visit(SwipeStep(4, 1))
-        val rows = listOf(card(4, 7), card(5, 7), card(2, preference = Preference.LIKE))
+        session.skip(4, 1)
+        val rows = listOf(card(4, 1), card(2, preference = Preference.LIKE))
         assertEquals(listOf(2L), session.queue(rows, true).map { it.listingId })
+        assertNull(session.last?.before)
+        assertNull(session.last?.after)
+        assertEquals(Preference.NONE, rows.first().preference)
         session.reset()
         assertEquals(listOf(4L, 2L), session.queue(rows, true).map { it.listingId })
         assertEquals(Preference.LIKE, rows.last().preference)
+        assertNull(session.last)
+    }
+
+    @Test fun skipUndoRemovesSkippedListingWithoutWritingAndRestoresDeckPosition() {
+        val session = SwipeSession()
+        val pos = SwipePresentation(4, 1, 11, "{}", "IMAGE:fixture", "hero", 8, emptyList())
+        session.skip(4, 1, presentation = pos)
+        val rows = listOf(card(5, 2), card(4, 1))
+        assertEquals(listOf(5L), session.queue(rows, true).map { it.listingId })
+        val step = requireNotNull(session.last)
+        assertNull(step.before)
+        assertNull(step.after)
+        session.undo(step)
+        assertEquals(listOf(4L, 5L), session.queue(rows, true).map { it.listingId })
+        assertEquals(pos, session.restoredPresentation(card(4, 1)))
+        assertNull(session.last)
+    }
+
+    @Test fun favoriteDecisionAdvancesDeckAndUndoRestoresPreviousPreference() {
+        val session = SwipeSession()
+        val step = SwipeStep(4, 1, Preference.LIKE, Preference.FAVORITE)
+        session.visit(step)
+        val rows = listOf(card(5, 2), card(4, 1, Preference.FAVORITE))
+        assertEquals(listOf(5L), session.queue(rows, true).map { it.listingId })
+        assertEquals(Preference.LIKE, session.last?.before)
+        assertEquals(Preference.FAVORITE, session.last?.after)
+        session.undo(step)
+        assertEquals(listOf(4L, 5L), session.queue(rows, true).map { it.listingId })
         assertNull(session.last)
     }
 
@@ -122,49 +151,31 @@ class SwipeDeckStateTest {
         assertEquals(2L, session.queue(rows, true).first().listingId)
     }
 
-    @Test fun swipeAvailabilityRejectsAnOldMenuBeforeComposeRecomposes() {
-        val deck = DiscoverUiState(cards = listOf(card(4)), activeRunId = 3L,
-            swipeSessionId = 8L, loading = false)
-        val token = deck.deckToken()
-        assertTrue(currentSwipeAvailability(deck, false, 3L, token))
-        assertFalse(currentSwipeAvailability(deck, false, 4L, token))
-        assertFalse(currentSwipeAvailability(deck.copy(swipeSessionId = 9L), false, 3L, token))
-        assertFalse(currentSwipeAvailability(deck.copy(activeRunId = 4L), false, 4L, token))
-        assertFalse(currentSwipeAvailability(deck, true, 3L, token))
-        assertFalse(currentSwipeAvailability(deck.copy(busy = true), false, 3L, token))
-        val local = deck.copy(activeRunId = null)
-        assertTrue(currentSwipeAvailability(local, false, null, local.deckToken()))
-        assertFalse(currentSwipeAvailability(local, false, 3L, local.deckToken()))
-    }
-
-    @Test fun renderedAdmissionRejectsChangedOwnerRunSessionPreferenceAndBusyState() {
+    @Test fun renderedProfileAdmissionRejectsChangedOwnerPreferenceAndBusyState() {
         val rendered = card(4, 1)
         val state = DiscoverUiState(cards = listOf(rendered, card(5)), activeRunId = 2L,
             swipeSessionId = 8L, loading = false)
-        val token = requireNotNull(state.swipeToken(fixtureSwipe(4L, 1L)))
-        assertEquals(rendered, currentSwipeActionCard(state, false, token))
-        assertNull(currentSwipeActionCard(state.copy(cards = listOf(rendered.copy(personId = 7L))), false, token))
-        assertNull(currentSwipeActionCard(state.copy(activeRunId = 3L), false, token))
-        assertNull(currentSwipeActionCard(state.copy(swipeSessionId = 9L), false, token))
-        assertNull(currentSwipeActionCard(state.copy(cards = listOf(rendered.copy(preference = Preference.LIKE))), false, token))
-        assertNull(currentSwipeActionCard(state.copy(busy = true), false, token))
-        assertNull(currentSwipeActionCard(state.copy(loading = true), false, token))
-        assertNull(currentSwipeActionCard(state, true, token))
-        assertNull(state.swipeToken(fixtureSwipe(4L, 7L)))
+        val profile = fixtureSwipe(4L, 1L)
+        assertEquals(rendered, currentSwipeProfileCard(state, false, profile))
+        assertNull(currentSwipeProfileCard(state.copy(cards = listOf(rendered.copy(personId = 7L))), false, profile))
+        assertNull(currentSwipeProfileCard(state.copy(cards = listOf(rendered.copy(preference = Preference.LIKE))), false, profile))
+        assertNull(currentSwipeProfileCard(state.copy(busy = true), false, profile))
+        assertNull(currentSwipeProfileCard(state.copy(loading = true), false, profile))
+        assertNull(currentSwipeProfileCard(state, true, profile))
+        assertFalse(matchesSwipeCard(rendered, fixtureSwipe(4L, 7L)))
     }
-    @Test fun nativePersonStateOwnsActionTokenAndMismatchBlocksAdmission() {
+
+    @Test fun nativePersonStateMismatchBlocksAdmissionUntilReconciled() {
         val row = card(4, 1)
         val state = DiscoverUiState(cards = listOf(row), loading = false)
         val native = fixtureSwipe()
         val profile = native.copy(local = native.local.copy(
-            person = native.person.copy(preference = Preference.LIKE, favorite = true),
+            person = native.person.copy(preference = Preference.FAVORITE),
         ))
-        val token = requireNotNull(state.swipeToken(profile))
-        assertEquals(Preference.LIKE, token.preference)
-        assertTrue(token.favorite)
-        assertNull(currentSwipeActionCard(state, false, token))
-        val reconciled = row.copy(preference = Preference.LIKE, favorite = true)
-        assertEquals(reconciled, currentSwipeActionCard(state.copy(cards = listOf(reconciled)), false, token))
+        assertEquals(Preference.FAVORITE, profile.person.preference)
+        assertNull(currentSwipeProfileCard(state, false, profile))
+        val reconciled = row.copy(preference = Preference.FAVORITE)
+        assertEquals(reconciled, currentSwipeProfileCard(state.copy(cards = listOf(reconciled)), false, profile))
     }
 
     @Test fun mergeReconcilesVisitedAliasesWithoutCreatingVisitOrRetargetingUndo() {
@@ -228,15 +239,4 @@ class SwipeDeckStateTest {
         assertFalse(saved.matches(null, 3))
     }
 
-    @Test fun traversalWithoutFullProfileStillRejectsReplacedRunSessionAndOwner() {
-        val state = DiscoverUiState(cards = listOf(card(4, 1)), activeRunId = 3L,
-            swipeSessionId = 8L, loading = false)
-        val token = requireNotNull(state.cardToken())
-        assertNull(state.swipeToken(null))
-        assertEquals(4L, currentSwipeTraversalCard(state, false, token)?.listingId)
-        assertNull(currentSwipeTraversalCard(state.copy(swipeSessionId = 9L), false, token))
-        assertNull(currentSwipeTraversalCard(state.copy(activeRunId = 4L), false, token))
-        assertNull(currentSwipeTraversalCard(state.copy(cards = listOf(card(4, 2))), false, token))
-        assertNull(currentSwipeTraversalCard(state.copy(busy = true), false, token))
-    }
 }

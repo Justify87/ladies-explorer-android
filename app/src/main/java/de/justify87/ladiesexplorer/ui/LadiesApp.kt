@@ -317,13 +317,20 @@ fun LadiesApp(
                     notes = notes,
                     noteActions = profileVm.noteActions,
                     encounters = profileVm.encounters, prices = profileVm.prices,
-                    onFavorite = profileVm::toggleProfileFavorite,
-                    onPreference = profileVm::chooseProfilePreference,
-                    isProfileCurrent = profileVm::isProfileActionCurrent,
-                    onConfirmIdentity = profileVm::confirmIdentity,
+                    onPreference = { profile, preference ->
+                        profileVm.chooseDetailPreference(profile, renderedProfileSession, preference)
+                    },
+                    isProfileCurrent = { profile ->
+                        profileVm.isDetailProfileCurrent(profile, renderedProfileSession)
+                    },
+                    onConfirmIdentity = { profile, target ->
+                        profileVm.confirmDetailIdentity(profile, renderedProfileSession, target)
+                    },
                     onCancelArchive = profileVm::cancelMediaArchive,
                     onRetryProfile = { renderedRetryAction?.let(profileVm::retryProfileProjection) },
-                    onRefreshProfile = profileVm::refreshStandaloneProfile,
+                    onRefreshProfile = { profile ->
+                        profileVm.refreshStandaloneProfile(profile, renderedProfileSession)
+                    },
                     onBack = { profileVm.closeProfile(renderedProfileSession) },
                     actionsBusy = discovery.busy,
                     touchGate = profileTouchGate,
@@ -368,10 +375,9 @@ fun LadiesApp(
                                 onSwipeVisibility = discoverVm.controller::setSwipeVisible,
                                 onRenderedSwipe = discoverVm.controller::publishRenderedSwipe,
                                 onProjectionMismatch = discoverVm::reconcileSwipeProjection,
-                                onConfirmIdentity = profileVm::confirmIdentity,
+                                onConfirmIdentity = profileVm::confirmSwipeIdentity,
                                 onSnapshotChanged = discoverVm.controller::markSwipeSnapshotChanged,
-                                onFavorite = profileVm::toggleProfileFavorite,
-                                isProfileCurrent = profileVm::isProfileActionCurrent,
+                                isProfileCurrent = profileVm::isSwipeProfileCurrent,
                                 touchGate = profileTouchGate,
                                 modifier = Modifier.weight(1f),
                             )
@@ -469,7 +475,6 @@ fun LadiesApp(
                         onSort = savedVm::selectSavedSort,
                         onRefresh = savedVm::refreshRenderedSavedPeople,
                         onProfile = profileVm::openSavedPersonProfile,
-                        onFavorite = savedVm::toggleFavorite,
                         onPreference = savedVm::choosePreference,
                         onLoadMore = savedVm::loadMoreSavedPeople,
                         onCheckAll = savedVm::checkAllSavedStatus,

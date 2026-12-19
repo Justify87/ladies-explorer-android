@@ -147,12 +147,12 @@ class ProfileHeroLayoutTest {
         assertEquals("Quellenstatus: Anzeige nicht verfügbar",
             heroIdentity(profile, identity.copy(status = "UNAVAILABLE"), false).status)
         val fallback = HeroIdentity(profile.name, place = profile.city, hasVideo = true,
-            preference = Preference.LIKE, favorite = true)
+            preference = Preference.FAVORITE)
         assertNull(fallback.status)
         assertNull(fallback.age)
         assertEquals("Fixture", fallback.title)
         assertEquals("Dresden", fallback.subtitle)
-        assertEquals("Gefällt · Favorit · Video", fallback.decisions)
+        assertEquals("Favorit · Video", fallback.decisions)
     }
 
     @Test fun mediaZonesLeaveAnIndependentCenter() {
@@ -167,8 +167,8 @@ class ProfileHeroLayoutTest {
     @Test fun identityRetainsSourceStatusVideoAndExistingPreference() {
         assertEquals("Test", HeroIdentity("Test", place = "Ort").title)
         assertEquals("Status unbekannt · Ort", HeroIdentity("Test", place = "Ort", status = statusLabel(null)).compactSubtitle)
-        assertEquals("Gefällt · Favorit · Video", HeroIdentity("Test", place = "Ort", hasVideo = true,
-            preference = Preference.LIKE, favorite = true).decisions)
+        assertEquals("Favorit · Video", HeroIdentity("Test", place = "Ort", hasVideo = true,
+            preference = Preference.FAVORITE).decisions)
         assertEquals("Unbekannt", HeroIdentity("", "", "").title)
         assertEquals("Ort unbekannt", HeroIdentity("", "", "").subtitle)
     }

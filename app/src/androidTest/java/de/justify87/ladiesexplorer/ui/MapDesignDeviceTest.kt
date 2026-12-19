@@ -36,6 +36,7 @@ import org.maplibre.android.maps.Style
 import org.maplibre.android.style.sources.GeoJsonSource
 import de.justify87.ladiesexplorer.core.MapOverview
 import de.justify87.ladiesexplorer.core.MapProfile
+import de.justify87.ladiesexplorer.core.Preference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNotNull
@@ -47,7 +48,7 @@ class MapDesignDeviceTest {
     @get:Rule val rule = createComposeRule()
 
     @Test fun localSelectionAndCancelRemainAvailableWithoutMapTiles() {
-        val profile = MapProfile(1L, 1L, "Fixture", "Leipzig", "Leipzig", 51.34, 12.37, "CITY", true, null)
+        val profile = MapProfile(1L, 1L, "Fixture", "Leipzig", "Leipzig", 51.34, 12.37, "CITY", Preference.FAVORITE, null)
         val second = profile.copy(listingId = 2L, personId = 2L, name = "Fixture B")
         val actions = mutableListOf<String>()
         val resolving = true
@@ -83,7 +84,7 @@ class MapDesignDeviceTest {
     }
 
     @Test fun pickerExposesSelectedStateAndChoosesExactRenderedProfile() {
-        val a = MapProfile(1L, 1L, "Fixture A", "Leipzig", "Leipzig", 51.34, 12.37, "CITY", true, null)
+        val a = MapProfile(1L, 1L, "Fixture A", "Leipzig", "Leipzig", 51.34, 12.37, "CITY", Preference.FAVORITE, null)
         val b = a.copy(listingId = 2L, personId = 2L, name = "Fixture B")
         var chosen: MapProfile? = null
         rule.setContent {
@@ -98,7 +99,7 @@ class MapDesignDeviceTest {
     }
 
     @Test fun nativeStyleCountsSplitAndRegroupWithoutProviderGlyphsAndRejectStalePhotos() {
-        val a = MapProfile(1L, 1L, "Fixture A", "Leipzig", "Leipzig", 51.34, 12.37, "CITY", false, null)
+        val a = MapProfile(1L, 1L, "Fixture A", "Leipzig", "Leipzig", 51.34, 12.37, "CITY", Preference.NONE, null)
         val b = a.copy(listingId = 2L, personId = 2L, precision = "POSTAL")
         val c = a.copy(listingId = 3L, personId = 3L, longitude = a.longitude + .015)
         val d = a.copy(listingId = 4L, personId = 4L, longitude = a.longitude + .09,
@@ -393,7 +394,7 @@ class MapDesignDeviceTest {
     }
 
     @Test fun shortMapKeepsViewportAndAllStatusActionsReachable() {
-        val profile = MapProfile(1L, 1L, "Fixture", "Leipzig", "Leipzig", 51.34, 12.37, "CITY", true, null)
+        val profile = MapProfile(1L, 1L, "Fixture", "Leipzig", "Leipzig", 51.34, 12.37, "CITY", Preference.FAVORITE, null)
         val actions = mutableListOf<String>()
         var short by mutableStateOf(true)
         var dark by mutableStateOf(true)

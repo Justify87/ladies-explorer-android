@@ -20,7 +20,7 @@ class StandaloneProfileOperationsTest {
         var pending = false
         var profileChanges = 0
         var feedOk = true
-        var renderedSwipe: SwipeActionToken? = null
+        var renderedSwipe: ProfileReadModel? = null
         var source: suspend (Long) -> ProfileResponse = { error("offline") }
         var cached: ProfileResponse? = fixtureProfile()
         var identityError: Exception? = null
@@ -64,7 +64,7 @@ class StandaloneProfileOperationsTest {
                 projectDiscovery = { calls += "project:$it"; feedOk },
                 discovery = { calls += "discovery"; pending = false },
                 savedSearch = { calls += "saved" }, map = { calls += "map" }, home = { calls += "home" },
-                admitSwipe = { it == renderedSwipe && currentSwipeActionCard(discovery.value, false, it) != null },
+                admitSwipe = { it == renderedSwipe && currentSwipeProfileCard(discovery.value, false, it) != null },
                 profileChanged = { profileChanges++ },
             ),
         )
@@ -91,33 +91,33 @@ class StandaloneProfileOperationsTest {
         fun retryCurrent() = operations.retryProfileProjection(requireNotNull(search.value.detailRetryAction()))
 
         fun confirmCurrent() {
-            operations.confirmIdentity(requireNotNull(search.value.detailIdentityToken()), 2L)
+            operations.confirmIdentity(requireNotNull(search.value.profileRead), 2L, search.value.profileSessionId)
         }
         fun oldNotes() {
             notes.value = (1L..3L).associateWith { NoteEditorState().loaded("note $it") }
         }
     }
 
-    @Test(timeout = 15_000) fun explicitRefreshRetainsSessionAndRejectsDuplicateOrStaleToken() = runBlocking {
+    @Test(timeout = 15_000) fun explicitRefreshRetainsSessionAndRejectsDuplicateOrStaleProfile() = runBlocking {
         val f = Fixture(this)
         f.openOffline()
-        val old = requireNotNull(f.search.value.detailIdentityToken())
-        val original = f.search.value.profileRead
+        val oldSession = f.search.value.profileSessionId
+        val old = requireNotNull(f.search.value.profileRead)
         val release = CompletableDeferred<Unit>()
         val started = CompletableDeferred<Unit>()
         f.source = { started.complete(Unit); release.awaitSignal(); fixtureProfile(12L) }
-        f.operations.refreshProfile(old)
+        f.operations.refreshProfile(old, oldSession)
         started.awaitSignal()
         assertTrue(f.search.value.loading)
-        assertEquals(old.sessionId, f.search.value.profileSessionId)
-        assertEquals(original, f.search.value.profileRead)
-        f.operations.refreshProfile(old)
+        assertEquals(oldSession, f.search.value.profileSessionId)
+        assertEquals(old, f.search.value.profileRead)
+        f.operations.refreshProfile(old, oldSession)
         release.complete(Unit)
         f.idle()
-        val current = requireNotNull(f.search.value.detailIdentityToken())
-        assertEquals(old.sessionId, current.sessionId)
-        assertEquals(12L, current.snapshotId)
-        f.operations.refreshProfile(old)
+        val current = requireNotNull(f.search.value.profileRead)
+        assertEquals(oldSession, f.search.value.profileSessionId)
+        assertEquals(12L, current.profile.snapshotId)
+        f.operations.refreshProfile(old, oldSession)
         f.idle()
         assertEquals(1, f.calls.count { it.startsWith("source:") })
     }
@@ -125,7 +125,8 @@ class StandaloneProfileOperationsTest {
     @Test(timeout = 15_000) fun dirtyNotesForEitherOwnerBlockRealMergeAdmission() = runBlocking {
         val f = Fixture(this)
         f.openOffline()
-        val token = requireNotNull(f.search.value.detailIdentityToken())
+        val session = f.search.value.profileSessionId
+        val profile = requireNotNull(f.search.value.profileRead)
         for (owner in listOf(1L, 2L)) {
             f.oldNotes()
             f.notes.value = f.notes.value.updateNote(owner) { it.copy(draft = it.draft!!.edit("draft")) }
@@ -136,7 +137,7 @@ class StandaloneProfileOperationsTest {
         }
         f.oldNotes()
         f.closeCurrent()
-        f.operations.confirmIdentity(token, 2L)
+        f.operations.confirmIdentity(profile, 2L, session)
         f.idle()
         assertTrue(f.calls.isEmpty())
         assertEquals(1L, f.owner)
@@ -159,11 +160,12 @@ class StandaloneProfileOperationsTest {
             assertEquals(setOf(3L), f.notes.value.keys)
             it
         }
-        val token = requireNotNull(f.search.value.detailIdentityToken())
-        f.operations.confirmIdentity(token, 2L)
+        val session = f.search.value.profileSessionId
+        val profile = requireNotNull(f.search.value.profileRead)
+        f.operations.confirmIdentity(profile, 2L, session)
         started.awaitSignal()
         assertTrue(f.discovery.value.busy)
-        f.operations.confirmIdentity(token, 2L)
+        f.operations.confirmIdentity(profile, 2L, session)
         assertTrue(f.tickets.isCurrent(1L, a))
         finish.complete(Unit)
         f.idle()
@@ -186,13 +188,14 @@ class StandaloneProfileOperationsTest {
         val finish = CompletableDeferred<Unit>()
         f.commit = { _, target -> started.complete(Unit); finish.awaitSignal(); f.owner = target }
         f.feedOk = false
-        val token = requireNotNull(f.search.value.detailIdentityToken())
-        f.operations.confirmIdentity(token, 2L)
+        val session = f.search.value.profileSessionId
+        val profile = requireNotNull(f.search.value.profileRead)
+        f.operations.confirmIdentity(profile, 2L, session)
         started.awaitSignal()
         f.closeCurrent()
         assertFalse(f.search.value.profileOpen)
         assertTrue(f.discovery.value.busy)
-        f.operations.confirmIdentity(token, 2L)
+        f.operations.confirmIdentity(profile, 2L, session)
         yield()
         assertEquals(listOf("confirm:4:2"), f.calls)
         finish.complete(Unit)
@@ -200,7 +203,7 @@ class StandaloneProfileOperationsTest {
         assertNull(f.search.value.profile)
         assertFalse(f.search.value.profileOpen)
         assertFalse(f.discovery.value.busy)
-        f.operations.confirmIdentity(token, 2L)
+        f.operations.confirmIdentity(profile, 2L, session)
         f.idle()
         assertEquals(listOf("confirm:4:2", "project:1"), f.calls.take(2))
         assertEquals(listOf("discovery", "home", "map", "saved"), f.calls.drop(2).sorted())
@@ -214,12 +217,13 @@ class StandaloneProfileOperationsTest {
             val started = CompletableDeferred<Unit>()
             val finish = CompletableDeferred<Unit>()
             f.commit = { _, target -> started.complete(Unit); finish.awaitSignal(); f.owner = target }
-            val old = requireNotNull(f.search.value.detailIdentityToken())
+            val oldSession = f.search.value.profileSessionId
+            val old = requireNotNull(f.search.value.profileRead)
             f.confirmCurrent()
             started.awaitSignal()
             f.operations.setPresentationVisible(false)
             assertTrue(f.search.value.profileOpen)
-            assertNull(f.search.value.detailIdentityToken())
+            assertNull(f.search.value.profileRead)
             assertTrue(f.discovery.value.busy)
             if (resumeBeforeCommit) {
                 f.operations.setPresentationVisible(true)
@@ -238,8 +242,8 @@ class StandaloneProfileOperationsTest {
             assertEquals(2L, f.search.value.profileRead?.identity?.personId)
             assertNull(f.search.value.retryProfileListingId)
             assertNull(f.search.value.actionError)
-            assertNotEquals(old.sessionId, f.search.value.profileSessionId)
-            f.operations.confirmIdentity(old, 2L)
+            assertNotEquals(oldSession, f.search.value.profileSessionId)
+            f.operations.confirmIdentity(old, 2L, oldSession)
             f.idle()
             assertEquals(1, f.calls.count { it.startsWith("confirm:") })
             assertEquals(1, f.calls.count { it == "profile:4" })
@@ -254,8 +258,9 @@ class StandaloneProfileOperationsTest {
         f.oldNotes()
         val a = f.tickets.invalidate(1L)
         f.commit = { _, target -> f.owner = target; f.identityError = IllegalStateException("read failed") }
-        val token = requireNotNull(f.search.value.detailIdentityToken())
-        f.operations.confirmIdentity(token, 2L)
+        val session = f.search.value.profileSessionId
+        val profile = requireNotNull(f.search.value.profileRead)
+        f.operations.confirmIdentity(profile, 2L, session)
         f.idle()
         assertEquals(2L, f.owner)
         assertNull(f.search.value.profile)
@@ -266,7 +271,7 @@ class StandaloneProfileOperationsTest {
         assertTrue(f.search.value.actionError!!.startsWith("Zusammenführung gespeichert"))
         assertEquals("confirm:4:2", f.calls.first())
         assertEquals(listOf("home", "map", "profile:4", "project:1", "saved"), f.calls.drop(1).sorted())
-        f.operations.confirmIdentity(token, 2L)
+        f.operations.confirmIdentity(profile, 2L, session)
         f.identityError = null
         f.retryCurrent()
         f.idle()
@@ -298,15 +303,16 @@ class StandaloneProfileOperationsTest {
         val f = Fixture(this)
         f.openOffline()
         f.oldNotes()
-        val old = requireNotNull(f.search.value.detailIdentityToken())
+        val oldSession = f.search.value.profileSessionId
+        val old = requireNotNull(f.search.value.profileRead)
         val ticket = f.tickets.invalidate(1L)
         f.owner = 7L
         f.cached = fixtureProfile(12L)
-        f.operations.confirmIdentity(old, 2L)
+        f.operations.confirmIdentity(old, 2L, oldSession)
         f.idle()
         assertNull(f.search.value.profileRead?.identity)
         assertNull(f.search.value.profile)
-        assertNull(f.search.value.detailIdentityToken())
+        assertNull(f.search.value.profileRead)
         assertEquals(4L, f.search.value.retryProfileListingId)
         assertTrue(f.tickets.isCurrent(1L, ticket))
         assertEquals(setOf(1L, 2L, 3L), f.notes.value.keys)
@@ -355,11 +361,11 @@ class StandaloneProfileOperationsTest {
             f.preference = if (failLate) Preference.DISLIKE else Preference.LIKE
             f.afterProjection = { it }
             f.operations.refreshLocalProfile(session, 4L)
-            val current = requireNotNull(f.search.value.detailIdentityToken())
-            assertEquals(f.preference, current.preference)
+            val current = requireNotNull(f.search.value.profileRead)
+            assertEquals(f.preference, current.person.preference)
             release.complete(Unit)
             late.join()
-            assertEquals(current, f.search.value.detailIdentityToken())
+            assertEquals(current, f.search.value.profileRead)
             assertNull(f.search.value.retryProfileListingId)
         }
     }
@@ -397,7 +403,7 @@ class StandaloneProfileOperationsTest {
         f.retryCurrent()
         f.idle()
         assertFalse(f.search.value.profileSourceRetryAllowed)
-        assertNull(f.search.value.detailIdentityToken())
+        assertNull(f.search.value.profileRead)
         assertFalse(f.calls.any { it.startsWith("source:") })
     }
 
@@ -501,7 +507,8 @@ class StandaloneProfileOperationsTest {
         f.source = { fixtureProfile() }
         f.operations.loadProfile(4L, 1L) {}
         f.idle()
-        val token = requireNotNull(f.search.value.detailIdentityToken())
+        val session = f.search.value.profileSessionId
+        val profile = requireNotNull(f.search.value.profileRead)
         val oldAttempt = f.search.value.profileArchiveAttempt
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
@@ -511,14 +518,14 @@ class StandaloneProfileOperationsTest {
             MediaArchiveReport(snapshot, 1u, 0u, 0u, 0u)
         }
         try {
-            f.operations.refreshProfile(token)
+            f.operations.refreshProfile(profile, session)
             started.awaitSignal()
-            assertEquals(token.sessionId, f.search.value.profileSessionId)
+            assertEquals(session, f.search.value.profileSessionId)
             val currentAttempt = f.search.value.profileArchiveAttempt
             assertNotEquals(oldAttempt, currentAttempt)
-            f.operations.cancelMediaArchive(token.sessionId, oldAttempt)
+            f.operations.cancelMediaArchive(session, oldAttempt)
             assertEquals(0, f.controls.last().cancelled)
-            f.operations.cancelMediaArchive(token.sessionId, currentAttempt)
+            f.operations.cancelMediaArchive(session, currentAttempt)
             assertEquals(1, f.controls.last().cancelled)
         } finally {
             release.complete(Unit)
@@ -588,12 +595,12 @@ class StandaloneProfileOperationsTest {
         }
         f.operations.loadProfile(4L, 1L) {}
         started.awaitSignal()
-        val old = requireNotNull(f.search.value.detailIdentityToken())
+        val old = requireNotNull(f.search.value.profileRead)
         release.complete(Unit)
         f.idle()
         assertEquals("/fixture/partial.jpg", f.search.value.profileRead?.media?.single()?.localPath)
         assertEquals("partial archive failure", f.search.value.mediaWarning)
-        assertNotEquals(old, f.search.value.detailIdentityToken())
+        assertNotEquals(old, f.search.value.profileRead)
         assertFalse(f.search.value.archiving)
         assertNull(f.search.value.mediaArchive)
         assertEquals(1, f.calls.count { it.startsWith("archive:") })
@@ -608,7 +615,6 @@ class StandaloneProfileOperationsTest {
         }
         f.operations.loadProfile(4L, 1L) {}
         f.idle()
-        assertNull(f.search.value.detailIdentityToken())
         assertNull(f.search.value.profileRead)
         assertEquals(4L, f.search.value.retryProfileListingId)
         assertFalse(f.search.value.archiving)
@@ -616,7 +622,7 @@ class StandaloneProfileOperationsTest {
         f.calls.clear()
         f.retryCurrent()
         f.idle()
-        assertNotNull(f.search.value.detailIdentityToken())
+        assertNotNull(f.search.value.profileRead)
         assertNull(f.search.value.retryProfileListingId)
         assertEquals(listOf("profile:4", "discovery"), f.calls)
     }
@@ -684,18 +690,19 @@ class StandaloneProfileOperationsTest {
         val f = Fixture(this)
         f.openOffline()
         val oldSession = f.search.value.profileSessionId
-        val oldToken = requireNotNull(f.search.value.detailIdentityToken())
+        val oldProfile = requireNotNull(f.search.value.profileRead)
         val oldTicket = f.tickets.invalidate(1L)
         f.closeCurrent()
         f.owner = 7L
         f.openOffline()
-        assertNotEquals(oldSession, f.search.value.profileSessionId)
+        val currentSession = f.search.value.profileSessionId
+        assertNotEquals(oldSession, currentSession)
         val currentTicket = f.tickets.invalidate(7L)
-        val current = requireNotNull(f.search.value.detailIdentityToken())
-        f.operations.confirmIdentity(current.copy(listingId = 5L), 2L)
-        f.operations.confirmIdentity(current.copy(snapshotId = current.snapshotId + 1L), 2L)
-        f.operations.confirmIdentity(current, 99L)
-        f.operations.confirmIdentity(oldToken, 2L)
+        val current = requireNotNull(f.search.value.profileRead)
+        f.operations.confirmIdentity(current.copy(local = current.local.copy(profile = current.profile.copy(listingId = 5L))), 2L, currentSession)
+        f.operations.confirmIdentity(current.copy(local = current.local.copy(profile = current.profile.copy(snapshotId = current.profile.snapshotId + 1L))), 2L, currentSession)
+        f.operations.confirmIdentity(current, 99L, currentSession)
+        f.operations.confirmIdentity(oldProfile, 2L, oldSession)
         f.idle()
         assertTrue(f.calls.isEmpty())
         assertEquals(7L, f.search.value.profileRead?.identity?.personId)
@@ -708,21 +715,21 @@ class StandaloneProfileOperationsTest {
         assertFalse(f.tickets.isCurrent(7L, currentTicket))
     }
 
-    @Test(timeout = 15_000) fun swipeMergeUsesSameNativeWriteWithoutOpeningDetailAndRejectsStaleToken() = runBlocking {
+    @Test(timeout = 15_000) fun swipeMergeUsesSameNativeWriteWithoutOpeningDetailAndRejectsStaleProfile() = runBlocking {
         val f = Fixture(this)
         val candidate = IdentityCandidate(2L, "CANDIDATE", false, true, 0u, 0u, null)
         f.discovery.value = DiscoverUiState(cards = listOf(fixtureCard(4L, 1L)), loading = false)
-        val token = requireNotNull(f.discovery.value.swipeToken(fixtureSwipe().let { it.copy(local = it.local.copy(candidates = listOf(candidate))) }))
-        f.renderedSwipe = token
+        val profile = fixtureSwipe().let { it.copy(local = it.local.copy(candidates = listOf(candidate))) }
+        f.renderedSwipe = profile
         f.oldNotes()
         f.notes.value = f.notes.value.updateNote(2L) { it.copy(draft = it.draft!!.edit("unsaved")) }
-        f.operations.confirmIdentity(token, 2L)
+        f.operations.confirmIdentity(profile, 2L, null)
         assertTrue(f.discovery.value.mutationError!!.contains("2"))
         assertTrue(f.calls.isEmpty())
         f.oldNotes()
-        f.operations.confirmIdentity(token.copy(snapshotId = 99L), 2L)
+        f.operations.confirmIdentity(profile.copy(local = profile.local.copy(profile = profile.profile.copy(snapshotId = 99L))), 2L, null)
         assertTrue(f.calls.isEmpty())
-        f.operations.confirmIdentity(token, 2L)
+        f.operations.confirmIdentity(profile, 2L, null)
         f.idle()
         assertEquals(2L, f.owner)
         assertEquals("confirm:4:2", f.calls.first())

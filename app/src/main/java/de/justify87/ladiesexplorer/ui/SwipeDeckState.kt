@@ -17,6 +17,7 @@ internal data class SwipeStep(
 internal class SwipeSession {
     var replayLikes: Boolean = true
     private val history = mutableListOf<SwipeStep>()
+    private val skippedIds = mutableSetOf<Long>()
     private var restoredListingId: Long? = null
     private var explicitStart: Pair<Long, Long>? = null
     private var restoredPosition: SwipePresentation? = null
@@ -50,9 +51,13 @@ internal class SwipeSession {
         return true
     }
 
+    fun skip(listingId: Long, ownerId: Long, presentation: SwipePresentation? = null) =
+        visit(SwipeStep(listingId, ownerId, presentation = presentation))
+
     fun visit(step: SwipeStep) {
         // Clearing a preference is a local user-state mutation, never deck traversal.
         if (step.after == Preference.NONE) return
+        if (step.before == null && step.after == null) skippedIds.add(step.listingId)
         history.add(step.copy(explicitEntry = explicitStart == (step.listingId to step.personId)))
         explicitStart = null
         // Bound presentation history without changing traversal/undo.
@@ -65,6 +70,10 @@ internal class SwipeSession {
     fun undo(step: SwipeStep) {
         if (last != step) return
         history.removeAt(history.lastIndex)
+        if (step.before == null && step.after == null &&
+            history.none { it.listingId == step.listingId && it.before == null && it.after == null }) {
+            skippedIds.remove(step.listingId)
+        }
         restoredListingId = step.listingId
         explicitStart = if (step.explicitEntry) step.listingId to step.personId else null
         restoredPosition = step.presentation?.takeIf { it.listingId == step.listingId && it.ownerId == step.personId }
@@ -86,6 +95,7 @@ internal class SwipeSession {
 
     fun reset() {
         history.clear()
+        skippedIds.clear()
         explicitStart = null
         mergedOwners.clear()
         restoredListingId = null
@@ -94,11 +104,12 @@ internal class SwipeSession {
 
     fun queue(cards: List<DiscoveryCard>, active: Boolean): List<DiscoveryCard> {
         val people = excludedPeople.toHashSet()
-        val listings = history.mapTo(hashSetOf()) { it.listingId }
+        val listings = history.mapTo(hashSetOf()) { it.listingId } + skippedIds
         cards.filter { it.listingId in listings }.forEach { people.add(it.personId) }
         val eligible = cards.filter {
             it.personId !in people && it.listingId !in listings &&
-                (if (active) replayLikes || it.preference != Preference.LIKE else it.preference == Preference.NONE)
+                (if (active) replayLikes || (it.preference != Preference.LIKE && it.preference != Preference.FAVORITE)
+                else it.preference == Preference.NONE)
         }
         // Undo restores the just-visited listing even if a later refresh changed ordering.
         val restored = eligible.firstOrNull { it.listingId == restoredListingId }
@@ -114,56 +125,18 @@ internal const val SWIPE_WINDOW_SIZE = 6
 
 internal fun swipeReadWindow(cards: List<DiscoveryCard>): List<DiscoveryCard> = cards.take(SWIPE_WINDOW_SIZE)
 
-/** Non-writing traversal remains available without a detail projection. */
-internal data class SwipeDeckToken(val runId: Long?, val session: Long)
-internal data class SwipeCardToken(val deck: SwipeDeckToken, val listingId: Long, val ownerId: Long)
+internal fun matchesSwipeCard(card: DiscoveryCard, profile: ProfileReadModel): Boolean =
+    profile.profile.listingId == card.listingId &&
+        profile.identity.personId == card.personId &&
+        profile.person.personId == card.personId
 
-internal fun DiscoverUiState.deckToken() = SwipeDeckToken(activeRunId, swipeSessionId)
-internal fun DiscoverUiState.cardToken(): SwipeCardToken? =
-    cards.firstOrNull()?.let { SwipeCardToken(deckToken(), it.listingId, it.personId) }
-
-internal fun currentSwipeDeck(state: DiscoverUiState, searchLoading: Boolean, token: SwipeDeckToken): Boolean =
-    !state.busy && !state.loading && !searchLoading && state.deckToken() == token
-
-internal fun currentSwipeAvailability(
-    state: DiscoverUiState, searchLoading: Boolean, responseRunId: Long?, token: SwipeDeckToken,
-): Boolean = currentSwipeDeck(state, searchLoading, token) && responseRunId == token.runId
-
-internal fun currentSwipeTraversalCard(
-    state: DiscoverUiState, searchLoading: Boolean, token: SwipeCardToken,
-): DiscoveryCard? = if (!currentSwipeDeck(state, searchLoading, token.deck) || state.cardToken() != token) null
-    else state.cards.firstOrNull()
-
-internal data class SwipeActionToken(
-    val runId: Long?,
-    val session: Long,
-    override val listingId: Long,
-    override val ownerId: Long,
-    override val snapshotId: Long,
-    override val projectionRevision: Long,
-    override val preference: Preference,
-    override val favorite: Boolean,
-    override val candidates: List<de.justify87.ladiesexplorer.core.IdentityCandidate>,
-) : ProfileIdentityToken
-
-internal fun DiscoverUiState.swipeToken(profile: ProfileReadModel?): SwipeActionToken? {
-    val card = cards.firstOrNull() ?: return null
-    val local = profile ?: return null
-    if (local.profile.listingId != card.listingId || local.identity.personId != card.personId ||
-        local.person.personId != card.personId) return null
-    return SwipeActionToken(activeRunId, swipeSessionId, card.listingId, card.personId,
-        local.profile.snapshotId, local.revision, local.person.preference, local.person.favorite, local.candidates)
-}
-
-internal fun currentSwipeActionCard(
+internal fun currentSwipeProfileCard(
     state: DiscoverUiState,
     searchLoading: Boolean,
-    token: SwipeActionToken,
+    profile: ProfileReadModel,
 ): DiscoveryCard? {
-    if (state.busy || state.loading || searchLoading || token.runId != state.activeRunId ||
-        token.session != state.swipeSessionId) return null
+    if (state.busy || state.loading || searchLoading) return null
     return state.cards.firstOrNull()?.takeIf {
-        it.listingId == token.listingId && it.personId == token.ownerId &&
-            it.preference == token.preference && it.favorite == token.favorite
+        matchesSwipeCard(it, profile) && it.preference == profile.person.preference
     }
 }

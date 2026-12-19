@@ -16,11 +16,11 @@ internal fun fixtureIdentity(owner: Long) = ProfileIdentity(
     listingNew = false, hasVideo = false, age = null,
 )
 
-internal fun fixturePerson(owner: Long) = PersonSummary(owner, Preference.NONE, false, 1u)
+internal fun fixturePerson(owner: Long) = PersonSummary(owner, Preference.NONE, 1u)
 internal fun fixtureCard(listing: Long, owner: Long = listing) = DiscoveryCard(
     listingId = listing, personId = owner, name = "Fixture", city = "Fixture city",
     thumbnailUrl = null, localPath = null, description = null, preference = Preference.NONE,
-    favorite = false, hasVideo = false, hasAiContent = false, isPremium = false, age = null,
+    hasVideo = false, hasAiContent = false, isPremium = false, age = null,
 )
 
 internal fun fixtureSwipe(listing: Long = 4L, owner: Long = 1L, snapshot: Long = 11L) = ProfileReadModel(

@@ -46,14 +46,12 @@ class DiscoverViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    internal fun reconcileSwipeProjection(token: SwipeActionToken) {
+    internal fun reconcileSwipeProjection(profile: ProfileReadModel) {
         val state = _discoverState.value
         val card = state.cards.firstOrNull() ?: return
         if (!c.swipeVisible || state.busy || state.loading || _searchUiState.value.profileOpen ||
-            state.activeRunId != token.runId || state.swipeSessionId != token.session ||
-            card.listingId != token.listingId || card.personId != token.ownerId ||
-            card.preference == token.preference && card.favorite == token.favorite) return
-        c.invalidateSwipeProfilesLocally(token.listingId)
+            !matchesSwipeCard(card, profile) || card.preference == profile.person.preference) return
+        c.invalidateSwipeProfilesLocally(profile.profile.listingId)
         c.refreshDiscovery()
     }
 
@@ -95,14 +93,14 @@ class DiscoverViewModel(app: Application) : AndroidViewModel(app) {
         if (discoveryIdle(_discoverState.value, _searchUiState.value)) c.refreshDiscovery()
     }
 
-    internal fun refreshSwipe(token: SwipeDeckToken) {
-        if (!c.admittedDeck(token)) return
+    internal fun refreshSwipe() {
+        if (!c.admittedDeck()) return
         c.invalidateSwipeActions(invalidateProfiles = true)
         c.refreshDiscovery()
     }
 
-    internal fun resetSwipe(token: SwipeDeckToken) {
-        if (!c.admittedDeck(token)) return
+    internal fun resetSwipe() {
+        if (!c.admittedDeck()) return
         swipeSession.reset()
         c.invalidateSwipeActions(invalidateProfiles = true)
         _discoverState.update { it.copy(canUndoSwipe = false, swipeRestore = null,
@@ -110,8 +108,8 @@ class DiscoverViewModel(app: Application) : AndroidViewModel(app) {
         c.refreshDiscovery()
     }
 
-    internal fun setReplayLikes(token: SwipeDeckToken, replay: Boolean) {
-        if (!c.admittedDeck(token)) return
+    internal fun setReplayLikes(replay: Boolean) {
+        if (!c.admittedDeck()) return
         applyReplayLikes(replay)
     }
 
@@ -144,11 +142,12 @@ class DiscoverViewModel(app: Application) : AndroidViewModel(app) {
         c.refreshDiscovery()
     }
 
-    internal fun skipCard(token: SwipeCardToken, presentation: SwipePresentation?) {
-        val card = c.admittedTraversal(token) ?: return
-        val position = presentationForDecision(_discoverState.value.swipeRestore, presentation, token)
+    internal fun skipCard(listingId: Long, ownerId: Long, presentation: SwipePresentation?) {
+        val card = c.admittedTraversal(listingId, ownerId) ?: return
+        val runId = _discoverState.value.activeRunId
+        val position = presentationForDecision(_discoverState.value.swipeRestore, presentation, card.listingId, card.personId, runId)
         c.invalidateSwipeActions()
-        swipeSession.visit(SwipeStep(card.listingId, card.personId, presentation = position))
+        swipeSession.skip(card.listingId, card.personId, position)
         _discoverState.update {
             it.copy(cards = swipeSession.queue(discoveryMembership(it, _searchUiState.value), active = it.activeRunId != null),
                 canUndoSwipe = true, swipeRestore = null)
@@ -157,8 +156,8 @@ class DiscoverViewModel(app: Application) : AndroidViewModel(app) {
         if (state.cards.size < 10) state.nextCursor?.let(::loadMoreDiscovery)
     }
 
-    internal fun undoSwipe(token: SwipeDeckToken) {
-        if (!c.admittedDeck(token)) return
+    internal fun undoSwipe() {
+        if (!c.admittedDeck()) return
         val step = swipeSession.last ?: return
         c.mutateDiscovery("Undo fehlgeschlagen", write = {
             undoSwipeStep(step, core::setSwipePreference, { core.profileIdentity(it).personId }, swipeSession::undo)
@@ -168,11 +167,11 @@ class DiscoverViewModel(app: Application) : AndroidViewModel(app) {
         })
     }
 
-    internal fun consumeSwipePresentation(token: SwipeDeckToken, position: SwipePresentation) {
+    internal fun consumeSwipePresentation(position: SwipePresentation) {
         val state = _discoverState.value
-        val card = state.cardToken() ?: return
-        if (!c.swipeVisible || _searchUiState.value.profileOpen || state.deckToken() != token ||
-            state.swipeRestore != position || !position.matches(card)) return
+        val card = state.cards.firstOrNull() ?: return
+        if (!c.swipeVisible || _searchUiState.value.profileOpen ||
+            state.swipeRestore != position || !position.matches(card.listingId, card.personId, state.activeRunId)) return
         swipeSession.consumePresentation(position)
         _discoverState.update { it.copy(swipeRestore = null) }
     }

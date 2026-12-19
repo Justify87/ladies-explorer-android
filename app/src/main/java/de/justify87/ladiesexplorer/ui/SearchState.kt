@@ -256,45 +256,6 @@ internal fun SearchUiState.detailRetryAction(): DetailRetryAction? {
     return DetailRetryAction(profileSessionId, listing, profileSourceRetryAllowed, profileRetryAttempt)
 }
 
-internal sealed interface ProfileIdentityToken {
-    val listingId: Long
-    val ownerId: Long
-    val snapshotId: Long
-    val projectionRevision: Long
-    val preference: de.justify87.ladiesexplorer.core.Preference
-    val favorite: Boolean
-    val candidates: List<de.justify87.ladiesexplorer.core.IdentityCandidate>
-}
-
-/** Capture evidence from rendered detail, never at confirmation time. */
-internal data class DetailIdentityToken(
-    val sessionId: Long,
-    override val listingId: Long,
-    override val ownerId: Long,
-    override val snapshotId: Long,
-    override val projectionRevision: Long,
-    override val preference: de.justify87.ladiesexplorer.core.Preference,
-    override val favorite: Boolean,
-    override val candidates: List<de.justify87.ladiesexplorer.core.IdentityCandidate>,
-) : ProfileIdentityToken
-
-internal fun SearchUiState.detailIdentityToken(): DetailIdentityToken? {
-    if (!profileOpen || loading) return null
-    val current = profileRead ?: return null
-    return DetailIdentityToken(profileSessionId, current.profile.listingId, current.identity.personId,
-        current.profile.snapshotId, current.revision, current.person.preference, current.person.favorite, current.candidates)
-}
-
-internal fun SearchUiState.currentIdentityConfirmationOwner(
-    token: DetailIdentityToken,
-    targetPersonId: Long,
-    discoveryBusy: Boolean,
-): Long? {
-    if (discoveryBusy || actionBusy || detailIdentityToken() != token) return null
-    if (token.ownerId == targetPersonId || identityCandidates.none { it.personId == targetPersonId }) return null
-    return token.ownerId
-}
-
 /** A stale or failed local projection invalidates every rendered capability before recovery. */
 internal fun SearchUiState.invalidateMergedProfile(listingId: Long): SearchUiState = copy(
     profileRead = null, profileRetryFromArchive = profileFromArchive,

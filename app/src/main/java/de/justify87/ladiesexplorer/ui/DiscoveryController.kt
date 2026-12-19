@@ -30,7 +30,7 @@ class DiscoveryController(
 
     internal var discoveryEpoch = 0L
     internal var swipeVisible = false
-    internal var renderedSwipe: SwipeActionToken? = null
+    internal var renderedSwipe: ProfileReadModel? = null
     internal var localWindow = 0
     internal val savedWindows = SavedWindowMemory()
     internal val swipeSession = SwipeSession().apply { replayLikes = core.replayLikes() }
@@ -70,24 +70,24 @@ class DiscoveryController(
         }
     }
 
-    internal fun publishRenderedSwipe(token: SwipeActionToken?) {
-        renderedSwipe = token?.takeIf {
-            swipeVisible && currentSwipeActionCard(_discoverState.value, _searchUiState.value.loading, it) != null &&
+    internal fun publishRenderedSwipe(profile: ProfileReadModel?) {
+        renderedSwipe = profile?.takeIf {
+            swipeVisible && currentSwipeProfileCard(_discoverState.value, _searchUiState.value.loading, it) != null &&
                 !_searchUiState.value.profileOpen
         }
     }
 
-    internal fun admittedSwipe(token: SwipeActionToken): DiscoveryCard? =
-        if (!swipeVisible || renderedSwipe != token || _searchUiState.value.profileOpen) null
-        else currentSwipeActionCard(_discoverState.value, _searchUiState.value.loading, token)
+    internal fun admittedSwipe(profile: ProfileReadModel): DiscoveryCard? =
+        if (!swipeVisible || renderedSwipe != profile || _searchUiState.value.profileOpen) null
+        else currentSwipeProfileCard(_discoverState.value, _searchUiState.value.loading, profile)
 
-    internal fun admittedDeck(token: SwipeDeckToken): Boolean =
+    internal fun admittedDeck(): Boolean =
         !hasProfileEditor && swipeVisible && !_searchUiState.value.profileOpen &&
-            currentSwipeDeck(_discoverState.value, _searchUiState.value.loading, token)
+            !_discoverState.value.busy && !_discoverState.value.loading && !_searchUiState.value.loading
 
-    internal fun admittedTraversal(token: SwipeCardToken): DiscoveryCard? =
-        if (!admittedDeck(token.deck)) null
-        else currentSwipeTraversalCard(_discoverState.value, _searchUiState.value.loading, token)
+    internal fun admittedTraversal(listingId: Long, ownerId: Long): DiscoveryCard? =
+        if (!admittedDeck()) null
+        else _discoverState.value.cards.firstOrNull()?.takeIf { it.listingId == listingId && it.personId == ownerId }
 
     internal fun invalidateSwipeProfilesLocally(strictListing: Long? = null) {
         renderedSwipe = null

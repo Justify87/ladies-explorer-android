@@ -17,7 +17,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import de.justify87.ladiesexplorer.core.Preference
+import de.justify87.ladiesexplorer.core.*
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -115,9 +115,14 @@ class AppShellDeviceTest {
                             }
                             DiscoverModeSwitcher(DiscoverMode.Grid, {})
                             Spacer(Modifier.weight(1f))
-                            val deck = SwipeDeckToken(null, 1)
-                            val context = SwipeControlsContext(deck, SwipeCardToken(deck, 4, 1),
-                                SwipeActionToken(null, 1, 4, 1, 11, 1, Preference.NONE, false, emptyList()),
+                            val card = DiscoveryCard(4, 1, "Fixture", "Ort", null, null, null, Preference.NONE,
+                                false, false, false, null)
+                            val profile = ProfileReadModel(NativeProfileProjection(
+                                ProfileResponse(4, 11, "Fixture", "Ort", "", null, null, null),
+                                ProfileIdentity(1, "ACTIVE", null, false, false, false, null),
+                                PersonSummary(1, Preference.NONE, 1u), emptyList(), emptyList(), emptyList(),
+                            ), true)
+                            val context = SwipeControlsContext(null, card, profile,
                                 true, true, AvailabilityMode.All, false, true)
                             SwipeDecisionControls(context, "Fixture", {}, {}, {},
                                 Modifier.fillMaxWidth().height(if (scale < 1.3f) ShellMetrics.decisionRail else ShellMetrics.touch))
@@ -148,7 +153,7 @@ class AppShellDeviceTest {
             }
             assertTrue(back.bottom <= modes.first().top + 1f)
             assertTrue(modes.first().bottom <= destinations.first().top + 1f)
-            val labels = listOf("Rückgängig", "Nein", "Später", "Gefällt")
+            val labels = listOf("Rückgängig", "Nein", "Überspringen", "Gefällt")
             val decisions = labels.map { rule.onNodeWithContentDescription(it).fetchSemanticsNode().boundsInRoot }
             val visible = labels.map { rule.onNodeWithTag("decision-surface-$it", useUnmergedTree = true)
                 .fetchSemanticsNode().boundsInRoot }
@@ -182,13 +187,18 @@ class AppShellDeviceTest {
                     LadiesTheme {
                         Box(Modifier.size(740.dp, 500.dp)) {
                             Scaffold(bottomBar = { RootNavigation(RootDestination.Discover, true, false) {} }) { padding ->
-                                val deck = SwipeDeckToken(null, 1)
-                                val context = SwipeControlsContext(deck, SwipeCardToken(deck, 4, 1),
-                                    SwipeActionToken(null, 1, 4, 1, 11, 1, Preference.NONE, false, emptyList()),
+                                val card = DiscoveryCard(4, 1, "Fixture", "Ort", null, null, null, Preference.NONE,
+                                    false, false, false, null)
+                                val profile = ProfileReadModel(NativeProfileProjection(
+                                    ProfileResponse(4, 11, "Fixture", "Ort", "", null, null, null),
+                                    ProfileIdentity(1, "ACTIVE", null, false, false, false, null),
+                                    PersonSummary(1, Preference.NONE, 1u), emptyList(), emptyList(), emptyList(),
+                                ), true)
+                                val context = SwipeControlsContext(null, card, profile,
                                     true, true, AvailabilityMode.All, false, true)
                                 ProfileShell(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
                                     rememberLazyListState(), "hero", hasRail = true, notices = emptyList(),
-                                    noticeOwner = deck, header = { _, _, _ -> Box(Modifier.fillMaxSize()) },
+                                    noticeOwner = context.runId, header = { _, _, _ -> Box(Modifier.fillMaxSize()) },
                                     rail = { SwipeDecisionControls(context, "Fixture", {}, {}, {}) }) {
                                     DiscoverModeSwitcher(DiscoverMode.Swipe, {})
                                 }
@@ -198,7 +208,7 @@ class AppShellDeviceTest {
                 }
             }
         }
-        val actions = listOf("Rückgängig", "Nein", "Später", "Gefällt").map {
+        val actions = listOf("Rückgängig", "Nein", "Überspringen", "Gefällt").map {
             rule.onNodeWithContentDescription(it).fetchSemanticsNode().boundsInRoot
         }
         val navigation = RootDestination.entries.map { rule.onNodeWithText(it.title).fetchSemanticsNode().boundsInRoot }

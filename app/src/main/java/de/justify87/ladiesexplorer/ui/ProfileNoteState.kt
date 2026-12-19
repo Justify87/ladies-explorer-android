@@ -44,11 +44,11 @@ internal data class NoteEditorActions(
 
 /** Callbacks carry the rendered owner and context. */
 internal fun NoteEditorActions.boundTo(
-    token: ProfileIdentityToken?,
-    isCurrent: (ProfileIdentityToken) -> Boolean,
+    profile: ProfileReadModel?,
+    isCurrent: (ProfileReadModel) -> Boolean,
 ): NoteEditorActions {
-    fun admitted(owner: Long, listing: Long) = token != null &&
-        token.ownerId == owner && token.listingId == listing && isCurrent(token)
+    fun admitted(owner: Long, listing: Long) = profile != null &&
+        profile.identity.personId == owner && profile.profile.listingId == listing && isCurrent(profile)
     return NoteEditorActions(
         load = { listing, owner -> if (admitted(owner, listing)) load(listing, owner) },
         edit = { listing, owner, value -> if (admitted(owner, listing)) edit(listing, owner, value) },

@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.IntSize
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
+import de.justify87.ladiesexplorer.core.DiscoveryCard
 import de.justify87.ladiesexplorer.core.Preference
 import de.justify87.ladiesexplorer.core.ProfileIdentity
 import de.justify87.ladiesexplorer.core.ProfileResponse
@@ -140,9 +141,9 @@ internal fun LazyListState.headerOwnsIdentity(heroKey: String): Boolean {
 internal fun gallerySideFraction(width: Float, reserveCenter: Boolean = false): Float =
     if (width <= 0f) 0f else if (reserveCenter) .33f else .5f
 
-/** Rendered deck controls retain their original deck and profile tokens. */
+/** Rendered deck controls reflect the active run, top card and local profile projection. */
 internal data class SwipeControlsContext(
-    val deck: SwipeDeckToken, val card: SwipeCardToken?, val profile: SwipeActionToken?,
+    val runId: Long?, val card: DiscoveryCard?, val profile: ProfileReadModel?,
     val deckEnabled: Boolean, val availabilityEnabled: Boolean,
     val availability: AvailabilityMode, val replay: Boolean, val canUndo: Boolean,
 )
@@ -154,7 +155,6 @@ internal data class HeroIdentity(
     val status: String? = null,
     val hasVideo: Boolean = false,
     val preference: Preference? = null,
-    val favorite: Boolean? = null,
     val personNew: Boolean = false,
     val listingNew: Boolean = false,
 ) {
@@ -162,23 +162,23 @@ internal data class HeroIdentity(
     val subtitle get() = listOfNotNull(place.ifBlank { "Ort unbekannt" }, status).joinToString(" · ")
     val compactSubtitle get() = listOfNotNull(status, place.ifBlank { "Ort unbekannt" }).joinToString(" · ")
     val shortDecision get() = when (preference) {
+        Preference.FAVORITE -> "Favorit"
         Preference.LIKE -> "Gefällt"
         Preference.DISLIKE -> "Nein"
-        Preference.NONE -> "Neutral"
+        Preference.NONE -> "Unbewertet"
         null -> null
     }
     val decisions get() = listOfNotNull(
         shortDecision,
-        favorite?.let { if (it) "Favorit" else "Kein Favorit" },
         "Video".takeIf { hasVideo },
     ).joinToString(" · ")
 }
 
 internal fun heroIdentity(profile: ProfileResponse, identity: ProfileIdentity, archived: Boolean,
-    hasVideo: Boolean = identity.hasVideo, preference: Preference? = null, favorite: Boolean? = null): HeroIdentity {
+    hasVideo: Boolean = identity.hasVideo, preference: Preference? = null): HeroIdentity {
     val status = statusLabel(identity.status)
     return HeroIdentity(profile.name, identity.age,
         listOfNotNull(profile.city, profile.postalCode).filter { it.isNotBlank() }.joinToString(" · "),
         if (archived) "Zuletzt bekannter Quellenstatus: $status" else "Quellenstatus: $status",
-        hasVideo, preference, favorite, identity.personNew, identity.listingNew)
+        hasVideo, preference, identity.personNew, identity.listingNew)
 }

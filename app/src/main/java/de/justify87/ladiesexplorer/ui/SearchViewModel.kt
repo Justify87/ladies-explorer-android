@@ -168,10 +168,12 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
     }
 
     /** Check swipe admission against live state, not the last Compose frame. */
-    internal fun runSwipeAvailability(token: SwipeDeckToken, mode: AvailabilityMode) {
+    internal fun runSwipeAvailability(runId: Long?, mode: AvailabilityMode) {
         val search = _searchUiState.value
+        val discovery = _discoverState.value
         if (hasProfileEditor || !c.swipeVisible || search.profileOpen ||
-            !currentSwipeAvailability(_discoverState.value, search.loading, search.response?.searchRunId, token)) return
+            discovery.busy || discovery.loading || search.loading ||
+            discovery.activeRunId != runId || search.response?.searchRunId != runId) return
         runAvailability(mode)
     }
 

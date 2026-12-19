@@ -34,9 +34,9 @@ internal class ProfileProjectionCallbacks(
     val savedSearch: () -> Unit,
     val map: () -> Unit,
     val home: () -> Unit,
-    val admitSwipe: (SwipeActionToken) -> Boolean = { false },
+    val admitSwipe: (ProfileReadModel) -> Boolean = { false },
     val beginMerge: () -> Unit = {},
-    val mergeCommitted: (ProfileIdentityToken, Long) -> Unit = { _, _ -> },
+    val mergeCommitted: (ProfileReadModel, Boolean, Long) -> Unit = { _, _, _ -> },
     val profileChanged: () -> Unit = {},
 )
 
@@ -175,13 +175,13 @@ internal class StandaloneProfileOperations<C : Any>(
         startProfileRead(requestId, listingId)
     }
 
-    fun refreshProfile(token: DetailIdentityToken) {
+    fun refreshProfile(profile: ProfileReadModel, sessionId: Long) {
         val active = _searchUiState.value
-        if (!admitsSession(token.sessionId) || active.loading || active.actionBusy || active.archiving ||
-            _discoverState.value.busy || active.detailIdentityToken() != token) return
+        if (!admitsSession(sessionId) || active.loading || active.actionBusy || active.archiving ||
+            _discoverState.value.busy || active.profileRead != profile) return
         _searchUiState.update { it.copy(loading = true, error = null, actionError = null,
             retryProfileListingId = null, profileSourceRetryAllowed = false, mediaArchive = null, mediaWarning = null) }
-        startProfileRead(token.sessionId, token.listingId)
+        startProfileRead(sessionId, profile.profile.listingId)
     }
 
     private fun startProfileRead(requestId: Long, listingId: Long) {
@@ -383,23 +383,20 @@ internal class StandaloneProfileOperations<C : Any>(
         }
     }
 
-    fun confirmIdentity(token: ProfileIdentityToken, targetPersonId: Long) {
+    fun confirmIdentity(profile: ProfileReadModel, targetPersonId: Long, detailSessionId: Long? = null) {
         val active = _searchUiState.value
+        val sourceOwner = profile.identity.personId
+        val listingId = profile.profile.listingId
         if (_discoverState.value.busy || active.actionBusy || active.loading ||
-            token.ownerId == targetPersonId || token.candidates.none { it.personId == targetPersonId }) return
-        val detailRequest = when (token) {
-            is DetailIdentityToken -> {
-                if (active.currentIdentityConfirmationOwner(token, targetPersonId, false) == null) return
-                token.sessionId
-            }
-            is SwipeActionToken -> {
-                if (active.profileOpen || !projections.admitSwipe(token)) return
-                null
-            }
+            sourceOwner == targetPersonId || profile.candidates.none { it.personId == targetPersonId }) return
+        val fromSwipe = detailSessionId == null
+        if (detailSessionId != null) {
+            if (!admitsSession(detailSessionId) || active.profileRead != profile ||
+                active.identityCandidates.none { it.personId == targetPersonId }) return
+        } else {
+            if (active.profileOpen || !projections.admitSwipe(profile)) return
         }
-        val sourceOwner = token.ownerId
-        val listingId = token.listingId
-        fun detailCurrent() = detailRequest != null && (detailRequest == profileSession)
+        fun detailCurrent() = detailSessionId != null && detailSessionId == profileSession
         fun report(message: String) {
             if (detailCurrent()) _searchUiState.update { it.copy(actionError = message) }
             else _discoverState.update { it.copy(mutationError = message) }
@@ -428,14 +425,14 @@ internal class StandaloneProfileOperations<C : Any>(
                 coroutineContext.ensureActive()
                 // Once sent, the native write and its commit bookkeeping must drain together.
                 withContext(NonCancellable) {
-                    io.confirmIdentityMatch(listingId, sourceOwner, token.snapshotId, targetPersonId)
+                    io.confirmIdentityMatch(listingId, sourceOwner, profile.profile.snapshotId, targetPersonId)
                     committed = true
                     for (owner in listOf(sourceOwner, targetPersonId)) {
                         noteReadTickets.invalidate(owner)
                     }
                     _profileNotes.update { it - sourceOwner - targetPersonId }
-                    projections.mergeCommitted(token, targetPersonId)
-                    if (detailRequest != null && _searchUiState.value.profileOpen &&
+                    projections.mergeCommitted(profile, fromSwipe, targetPersonId)
+                    if (detailSessionId != null && _searchUiState.value.profileOpen &&
                         requestedListingId == listingId && requestedPersonId == sourceOwner) {
                         // ON_STOP revokes delivery, but the open listing survives the confirmed merge.
                         // Back clears the request; a new open is excluded by the shared write guard.
@@ -445,9 +442,9 @@ internal class StandaloneProfileOperations<C : Any>(
                 }
                 coroutineContext.ensureActive()
                 var detailFailed = false
-                if (token is DetailIdentityToken) {
+                if (detailSessionId != null) {
                     try {
-                        refreshLocalProfile(token.sessionId, listingId)
+                        refreshLocalProfile(detailSessionId, listingId)
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
@@ -466,9 +463,9 @@ internal class StandaloneProfileOperations<C : Any>(
                 if (!committed) {
                     // Reconcile changed owner/evidence after rejection; never replay the write.
                     projections.profileChanged()
-                    if (token is DetailIdentityToken && detailCurrent()) {
+                    if (detailSessionId != null && detailCurrent()) {
                         try {
-                            refreshLocalProfile(token.sessionId, listingId)
+                            refreshLocalProfile(detailSessionId, listingId)
                         } catch (cancel: CancellationException) {
                             throw cancel
                         } catch (_: Exception) {

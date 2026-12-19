@@ -168,7 +168,6 @@ class ProfileProjectionTest {
 
     @Test(timeout = 15_000) fun productionPreferenceCommitUsesCasThenTraversesOnlyForExplicitDeckDecision() = runBlocking {
         val state = DiscoverUiState(cards = listOf(fixtureCard(4L, 1L)), loading = false)
-        val token = requireNotNull(state.swipeToken(fixtureSwipe())).copy(preference = Preference.LIKE)
         val deck = SwipeSession()
         val writes = mutableListOf<Preference>()
         val write: suspend (Long, Preference?, Preference) -> Preference = { listing, expected, target ->
@@ -177,40 +176,37 @@ class ProfileProjectionTest {
             writes += target
             Preference.LIKE
         }
-        commitProfilePreference(token, Preference.NONE, write, deck::visit)
+        commitProfilePreference(4L, 1L, Preference.LIKE, Preference.NONE, write, deck::visit, fromSwipe = true)
         assertNull(deck.last)
         assertEquals(listOf(1L), deck.queue(state.cards, active = true).map { it.personId })
-        val detail = DetailIdentityToken(2L, token.listingId, token.ownerId, token.snapshotId,
-            token.projectionRevision, token.preference, token.favorite, token.candidates)
-        commitProfilePreference(detail, Preference.DISLIKE, write, deck::visit)
+        commitProfilePreference(4L, 1L, Preference.LIKE, Preference.DISLIKE, write, deck::visit, fromSwipe = false)
         assertNull(deck.last)
         try {
-            commitProfilePreference(token, Preference.DISLIKE, { _, _, _ -> error("CAS failed") }, deck::visit)
+            commitProfilePreference(4L, 1L, Preference.LIKE, Preference.DISLIKE,
+                { _, _, _ -> error("CAS failed") }, deck::visit, fromSwipe = true)
             fail("Expected CAS failure")
         } catch (_: IllegalStateException) { }
         assertNull(deck.last)
-        commitProfilePreference(token, Preference.DISLIKE, write, deck::visit)
+        commitProfilePreference(4L, 1L, Preference.LIKE, Preference.DISLIKE, write, deck::visit, fromSwipe = true)
         assertEquals(SwipeStep(4L, 1L, Preference.LIKE, Preference.DISLIKE), deck.last)
         assertTrue(deck.queue(state.cards, active = true).isEmpty())
         assertEquals(listOf(Preference.NONE, Preference.DISLIKE, Preference.DISLIKE), writes)
     }
 
     @Test(timeout = 15_000) fun committedNeutralResetReprojectsWithoutVisitEvenIfFeedReadFails() = runBlocking {
-        val state = DiscoverUiState(cards = listOf(fixtureCard(4L, 1L)), loading = false)
-        val token = requireNotNull(state.swipeToken(fixtureSwipe())).copy(preference = Preference.LIKE)
         val deck = SwipeSession()
         var native = Preference.LIKE
         var writes = 0
         val outcome = writeAndProject(
             write = {
-                commitProfilePreference(token, Preference.NONE, { listing, expected, target ->
+                commitProfilePreference(4L, 1L, Preference.LIKE, Preference.NONE, { listing, expected, target ->
                     assertEquals(4L, listing)
-                            assertEquals(native, expected)
+                    assertEquals(native, expected)
                     val previous = native
                     native = target
                     writes++
                     previous
-                }, deck::visit)
+                }, deck::visit, fromSwipe = true)
             },
             project = { error("feed unavailable") },
         )

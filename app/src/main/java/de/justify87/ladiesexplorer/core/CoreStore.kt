@@ -250,13 +250,6 @@ class CoreStore(context: Context) {
         recorded("setPersonPreference") { engine.setPreference(personId, preference) }
     }
 
-    suspend fun setListingFavorite(listingId: Long, favorite: Boolean) =
-        withContext(Dispatchers.IO) { engine.setListingFavorite(listingId, favorite) }
-
-    suspend fun setPersonFavorite(personId: Long, favorite: Boolean) = withContext(Dispatchers.IO) {
-        recorded("setPersonFavorite") { engine.setFavorite(personId, favorite) }
-    }
-
     suspend fun loadDefaultSearch(): SavedSearchDefinition? = withContext(Dispatchers.IO) {
         recorded("loadDefaultSearch") { engine.loadDefaultSearch() }
     }

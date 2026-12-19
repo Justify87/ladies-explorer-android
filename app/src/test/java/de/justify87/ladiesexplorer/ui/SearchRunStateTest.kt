@@ -72,7 +72,7 @@ class SearchRunStateTest {
     @Test fun filteredMembershipFeedsGridMapAndSwipeWithoutReplayOrResetRestoringHiddenCards() {
         val run = response(1)
         val neutral = card(1)
-        val liked = card(2).copy(preference = Preference.LIKE, favorite = true)
+        val liked = card(2).copy(preference = Preference.FAVORITE)
         val disliked = card(3).copy(preference = Preference.DISLIKE)
         val session = SwipeSession()
         val state = DiscoverUiState(activeRunId = 1L, loading = false)
@@ -85,7 +85,8 @@ class SearchRunStateTest {
             session.replayLikes = true
             assertEquals(rows, session.queue(discoveryMembership(state, search), true))
             session.replayLikes = false
-            assertEquals(rows.filter { it.preference != Preference.LIKE }, session.queue(rows, true))
+            assertEquals(rows.filter { it.preference != Preference.LIKE && it.preference != Preference.FAVORITE },
+                session.queue(rows, true))
             session.reset()
             session.replayLikes = true
             assertEquals(rows, session.queue(rows, true))
@@ -252,22 +253,22 @@ class SearchRunStateTest {
     }
 
     @Test fun reprojectKeepsLoadedWindowAndUpdatedCursor() = runBlocking {
-        val next = DiscoveryCursor(false, "2026-01-01", 2)
-        val end = DiscoveryCursor(false, "2026-01-01", 4)
+        val next = DiscoveryCursor("2026-01-01", 2)
+        val end = DiscoveryCursor("2026-01-01", 4)
         val seen = mutableListOf<DiscoveryCursor?>()
         val result = readDiscoveryWindow(4) { cursor ->
             seen += cursor
             if (cursor == null) DiscoveryPage(listOf(card(1), card(2)), next)
-            else DiscoveryPage(listOf(card(3), card(4).copy(favorite = true)), end)
+            else DiscoveryPage(listOf(card(3), card(4).copy(preference = Preference.FAVORITE)), end)
         }
         assertEquals(listOf(null, next), seen)
         assertEquals(listOf(1L, 2L, 3L, 4L), result.cards.map { it.listingId })
         assertEquals(end, result.nextCursor)
-        assertTrue(result.cards.last().favorite)
+        assertEquals(Preference.FAVORITE, result.cards.last().preference)
     }
 
     @Test fun gridDecisionAndUndoUseExpectedPreferenceWithoutDeckVisit() = runBlocking {
-        val old = card(2).copy(favorite = true)
+        val old = card(2).copy(preference = Preference.FAVORITE)
         var stored = old
         val swipe = SwipeSession().apply { visit(SwipeStep(1, 1)) }
         val step = swipe.last
@@ -283,16 +284,15 @@ class SearchRunStateTest {
             stored = stored.copy(preference = target)
             before
         }
-        for (target in listOf(Preference.LIKE, Preference.DISLIKE)) {
+        for (target in listOf(Preference.LIKE, Preference.DISLIKE, Preference.FAVORITE)) {
             val result = writeAndProject(
-                write = { write(old.listingId, Preference.NONE, target) },
+                write = { write(old.listingId, Preference.FAVORITE, target) },
                 project = project,
             )
             assertEquals(DiscoveryMutationOutcome.Success, result)
             assertEquals(target, discoveryMembership(discovery, search).last().preference)
-            assertTrue(discoveryMembership(discovery, search).last().favorite)
             assertEquals(step, swipe.last)
-            val receipt = GridUndoReceipt(1L, old.listingId, old.personId, Preference.NONE, target)
+            val receipt = GridUndoReceipt(1L, old.listingId, old.personId, Preference.FAVORITE, target)
             val undo = writeAndProject(write = {
                 undoSwipeStep(receipt.step(), write, { old.personId }, {})
             }, project = project)

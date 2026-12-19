@@ -43,7 +43,7 @@ class ProfileViewModel(private val c: DiscoveryController) : ViewModel() {
         failureLabel: String,
         write: suspend () -> Unit,
     ) {
-        if (_discoverState.value.loading || !isProfileContextCurrent(edit.token)) {
+        if (_discoverState.value.loading || !isProfileContextCurrent(edit.profile)) {
             editor.failed(edit, "Profilkontext hat sich geändert.")
             return
         }
@@ -57,74 +57,98 @@ class ProfileViewModel(private val c: DiscoveryController) : ViewModel() {
 
     private fun submitEncounter(edit: EncounterEdit, values: EncounterValues?) =
         submitProfileRecord(encounters, edit, "Begegnung konnte nicht gespeichert werden") {
-            val token = edit.token
+            val profile = edit.profile
+            val listingId = profile.profile.listingId
+            val ownerId = profile.identity.personId
             when {
-                edit.deleting -> core.deleteEncounter(token.listingId, token.ownerId, checkNotNull(edit.expected).encounterId)
-                edit.expected == null -> core.createEncounter(token.listingId, token.ownerId, checkNotNull(values))
-                else -> core.updateEncounter(token.listingId, token.ownerId, edit.expected.encounterId, checkNotNull(values))
+                edit.deleting -> core.deleteEncounter(listingId, ownerId, checkNotNull(edit.expected).encounterId)
+                edit.expected == null -> core.createEncounter(listingId, ownerId, checkNotNull(values))
+                else -> core.updateEncounter(listingId, ownerId, edit.expected.encounterId, checkNotNull(values))
             }
-            prices.invalidateAfterCommit(token.ownerId)
+            prices.invalidateAfterCommit(ownerId)
         }
 
     private fun submitPrice(edit: PriceEdit, values: PriceListValues?) =
         submitProfileRecord(prices, edit, "Preisliste konnte nicht gespeichert werden") {
-            val token = edit.token
+            val profile = edit.profile
+            val listingId = profile.profile.listingId
+            val ownerId = profile.identity.personId
             when {
-                edit.deleting -> core.deletePriceList(token.listingId, token.ownerId, checkNotNull(edit.expected).priceListId)
-                edit.expected == null -> core.createPriceList(token.listingId, token.ownerId, checkNotNull(values))
-                else -> core.updatePriceList(token.listingId, token.ownerId, edit.expected.priceListId, checkNotNull(values))
+                edit.deleting -> core.deletePriceList(listingId, ownerId, checkNotNull(edit.expected).priceListId)
+                edit.expected == null -> core.createPriceList(listingId, ownerId, checkNotNull(values))
+                else -> core.updatePriceList(listingId, ownerId, edit.expected.priceListId, checkNotNull(values))
             }
         }
 
-    internal fun isProfileActionCurrent(token: ProfileIdentityToken): Boolean =
-        !hasProfileEditor && isProfileContextCurrent(token)
+    internal fun isSwipeProfileCurrent(profile: ProfileReadModel): Boolean =
+        !hasProfileEditor && !_searchUiState.value.profileOpen && c.admittedSwipe(profile) != null
 
-    private fun isProfileContextCurrent(token: ProfileIdentityToken): Boolean = when (token) {
-        is SwipeActionToken -> c.admittedSwipe(token) != null
-        is DetailIdentityToken -> !_discoverState.value.busy && !_searchUiState.value.actionBusy &&
-            _searchUiState.value.detailIdentityToken() == token
+    internal fun isDetailProfileCurrent(profile: ProfileReadModel, sessionId: Long): Boolean =
+        !hasProfileEditor && !_discoverState.value.busy && !_searchUiState.value.actionBusy &&
+            !_searchUiState.value.loading && _searchUiState.value.profileOpen &&
+            _searchUiState.value.profileSessionId == sessionId && _searchUiState.value.profileRead == profile
+
+    private fun isProfileContextCurrent(profile: ProfileReadModel): Boolean =
+        if (_searchUiState.value.profileOpen) {
+            !_discoverState.value.busy && !_searchUiState.value.actionBusy &&
+                !_searchUiState.value.loading && _searchUiState.value.profileRead == profile
+        } else c.admittedSwipe(profile) != null
+
+    internal fun chooseDetailPreference(profile: ProfileReadModel, sessionId: Long, preference: Preference) =
+        chooseProfilePreference(profile, preference, fromSwipe = false, detailSessionId = sessionId, presentation = null)
+
+    internal fun chooseSwipePreference(profile: ProfileReadModel, preference: Preference, presentation: SwipePresentation?) {
+        val runId = _discoverState.value.activeRunId
+        val listingId = profile.profile.listingId
+        val ownerId = profile.identity.personId
+        chooseProfilePreference(profile, preference, fromSwipe = true, detailSessionId = null,
+            presentation = presentationForDecision(_discoverState.value.swipeRestore,
+                presentation?.takeIf { it.snapshotId == profile.profile.snapshotId }, listingId, ownerId, runId))
     }
 
-    internal fun chooseProfilePreference(token: ProfileIdentityToken, preference: Preference) =
-        chooseProfilePreference(token, preference, null)
-
-    internal fun chooseSwipePreference(token: SwipeActionToken, preference: Preference, presentation: SwipePresentation?) {
-        val card = SwipeCardToken(SwipeDeckToken(token.runId, token.session), token.listingId, token.ownerId)
-        chooseProfilePreference(token, preference,
-            presentationForDecision(_discoverState.value.swipeRestore,
-                presentation?.takeIf { it.snapshotId == token.snapshotId }, card))
+    private fun chooseProfilePreference(
+        profile: ProfileReadModel,
+        preference: Preference,
+        fromSwipe: Boolean,
+        detailSessionId: Long?,
+        presentation: SwipePresentation?,
+    ) = mutateRenderedProfile(profile, detailSessionId, "Entscheidung nicht gespeichert",
+        // A successful swipe preserves other owners' projections; failure or source/identity changes revoke them.
+        refreshProfileWindow = !fromSwipe || preference == Preference.NONE,
+    ) {
+        commitProfilePreference(
+            listingId = profile.profile.listingId,
+            ownerId = profile.identity.personId,
+            expected = profile.person.preference,
+            preference = preference,
+            write = core::setSwipePreference,
+            visit = swipeSession::visit,
+            fromSwipe = fromSwipe,
+            presentation = presentation,
+            runId = _discoverState.value.activeRunId,
+        )
     }
-
-    private fun chooseProfilePreference(token: ProfileIdentityToken, preference: Preference, presentation: SwipePresentation?) =
-        mutateRenderedProfile(token, "Entscheidung nicht gespeichert",
-            // A successful swipe preserves other owners' projections; failure or source/identity changes revoke them.
-            refreshProfileWindow = token !is SwipeActionToken || preference == Preference.NONE,
-        ) {
-            commitProfilePreference(token, preference, core::setSwipePreference, swipeSession::visit, presentation)
-        }
-
-    internal fun toggleProfileFavorite(token: ProfileIdentityToken) =
-        mutateRenderedProfile(token, "Favorit konnte nicht geändert werden") {
-            core.setListingFavorite(token.listingId, !token.favorite)
-        }
 
     private fun mutateRenderedProfile(
-        token: ProfileIdentityToken,
+        profile: ProfileReadModel,
+        detailSessionId: Long?,
         failureLabel: String,
         refreshProfileWindow: Boolean = true,
         write: suspend () -> Unit,
     ) {
-        if (!isProfileActionCurrent(token)) return
+        val current = if (detailSessionId != null) isDetailProfileCurrent(profile, detailSessionId)
+            else isSwipeProfileCurrent(profile)
+        if (!current) return
         _searchUiState.update { it.copy(actionError = null) }
         suspend fun refreshDetail() {
-            if (token is DetailIdentityToken) profileOperations.refreshLocalProfile(token.sessionId, token.listingId)
+            if (detailSessionId != null) profileOperations.refreshLocalProfile(detailSessionId, profile.profile.listingId)
         }
         c.mutateDiscovery(failureLabel, write = write, afterWrite = { refreshDetail() },
             refreshProfileWindow = refreshProfileWindow,
             recoverWriteFailure = { refreshDetail() },
             onFailure = { message ->
-                if (token is DetailIdentityToken) _searchUiState.update {
-                    if (it.profileSessionId == token.sessionId) it.copy(actionError = message) else it
+                if (detailSessionId != null) _searchUiState.update {
+                    if (it.profileSessionId == detailSessionId) it.copy(actionError = message) else it
                 }
             })
     }
@@ -238,29 +262,38 @@ class ProfileViewModel(private val c: DiscoveryController) : ViewModel() {
         profileOperations.loadProfile(listingId, personId, matchContext) { savedSearch.setVisible(false) }
     }
 
-    internal fun confirmIdentity(token: ProfileIdentityToken, targetPersonId: Long) {
+    internal fun confirmDetailIdentity(profile: ProfileReadModel, sessionId: Long, targetPersonId: Long) {
         if (hasProfileEditor) {
-            if (isProfileContextCurrent(token)) _discoverState.update { it.copy(mutationError = "Profilentwurf zuerst speichern oder verwerfen.") }
+            if (isProfileContextCurrent(profile)) _discoverState.update { it.copy(mutationError = "Profilentwurf zuerst speichern oder verwerfen.") }
             return
         }
-        profileOperations.confirmIdentity(token, targetPersonId)
+        profileOperations.confirmIdentity(profile, targetPersonId, detailSessionId = sessionId)
     }
 
-    private fun onIdentityMergeCommitted(token: ProfileIdentityToken, target: Long) {
+    internal fun confirmSwipeIdentity(profile: ProfileReadModel, targetPersonId: Long) {
+        if (hasProfileEditor) {
+            if (isProfileContextCurrent(profile)) _discoverState.update { it.copy(mutationError = "Profilentwurf zuerst speichern oder verwerfen.") }
+            return
+        }
+        profileOperations.confirmIdentity(profile, targetPersonId, detailSessionId = null)
+    }
+
+    private fun onIdentityMergeCommitted(profile: ProfileReadModel, fromSwipe: Boolean, target: Long) {
         val current = _discoverState.value
-        val preferred = if (token is SwipeActionToken) token.listingId else current.cards.firstOrNull()?.listingId
-        swipeSession.reconcileMerge(token.ownerId, target, preferred)
+        val listingId = profile.profile.listingId
+        val preferred = if (fromSwipe) listingId else current.cards.firstOrNull()?.listingId
+        swipeSession.reconcileMerge(profile.identity.personId, target, preferred)
         // Recover merged listings locally; other cards may not yet have snapshots.
-        c.invalidateSwipeProfilesLocally(token.listingId)
+        c.invalidateSwipeProfilesLocally(listingId)
         map.state.update { it.copy(overview = null) }
         _discoverState.update {
-            it.copy(pendingMergeListingId = if (token is SwipeActionToken) token.listingId else null,
+            it.copy(pendingMergeListingId = if (fromSwipe) listingId else null,
                 canUndoSwipe = swipeSession.last != null)
         }
     }
 
-    internal fun refreshStandaloneProfile(token: ProfileIdentityToken) {
-        if (token is DetailIdentityToken && isProfileActionCurrent(token)) profileOperations.refreshProfile(token)
+    internal fun refreshStandaloneProfile(profile: ProfileReadModel, sessionId: Long) {
+        if (isDetailProfileCurrent(profile, sessionId)) profileOperations.refreshProfile(profile, sessionId)
     }
 
     internal fun retryProfileProjection(action: DetailRetryAction) = profileOperations.retryProfileProjection(action)

@@ -26,7 +26,7 @@ data class MapMembership(val runId: Long?, val cards: List<DiscoveryCard>) {
             overview.profiles.size + overview.unlocatedProfiles.toInt() == cards.size &&
             overview.profiles.distinctBy { it.listingId }.size == overview.profiles.size &&
             overview.profiles.all { profile ->
-                members[profile.listingId]?.let { it.personId == profile.personId && it.favorite == profile.favorite } == true
+                members[profile.listingId]?.let { it.personId == profile.personId && it.preference == profile.preference } == true
             }
     }
 }

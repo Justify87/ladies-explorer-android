@@ -45,7 +45,7 @@ class DiscoveryDesignDeviceTest {
                 base.copy(phoneDisplay = base.phoneDisplay.takeIf { phone }),
                 ProfileIdentity(personId = 1, status = "ACTIVE", profileUrl = null, personNew = false,
                     listingNew = false, hasVideo = false, age = null),
-                PersonSummary(1, Preference.NONE, false, 1u),
+                PersonSummary(1, Preference.NONE, 1u),
                 listOf(medium), emptyList(), emptyList()), true)
             val notes = NoteEditorActions({ _, _ -> }, { _, _, _ -> })
             val reads = ProfilePanelReads({ _, _ -> ProfileFacts(emptyList(), emptyList(), emptyList(), emptyList(), emptyList()) },
@@ -59,9 +59,9 @@ class DiscoveryDesignDeviceTest {
                 LadiesTheme(darkTheme = dark) {
                     pxPerDp = LocalDensity.current.density
                     list = rememberLazyListState()
-                    val deck = SwipeDeckToken(null, 1)
-                    val token = SwipeActionToken(null, 1, 4, 1, 11, model.revision, Preference.NONE, false, emptyList())
-                    val controls = SwipeControlsContext(deck, SwipeCardToken(deck, 4, 1), token,
+                    val card = DiscoveryCard(4, 1, "Fixture", "Ort", null, null, null, Preference.NONE,
+                        false, false, false, null)
+                    val controls = SwipeControlsContext(null, card, model,
                         true, true, AvailabilityMode.All, false, true)
                     Column(Modifier.fillMaxSize()) {
                         ProfileShell(Modifier.weight(1f), list, "hero",
@@ -79,14 +79,14 @@ class DiscoveryDesignDeviceTest {
                             },
                             header = { _, _, _ -> Row(Modifier.fillMaxSize().testTag("header")) {
                                 Text("Entdecken", Modifier.weight(1f))
-                                AvailabilityQuickChoice(AvailabilityMode.All, true, deck, {})
+                                AvailabilityQuickChoice(AvailabilityMode.All, true, null, {})
                             } },
                             rail = { presentation ->
                                 Box(Modifier.fillMaxSize().testTag("rail")) {
                                     SwipeDecisionControls(controls, "Fixture", {}, {}, {}, reading = presentation.reading)
                                 }
                             }) { presentation ->
-                            ProfileFlow(list, model, "{}", token, false, emptyMap(), notes, { true }, { _, _ -> },
+                            ProfileFlow(list, model, "{}", model, false, emptyMap(), notes, { true }, { _, _ -> },
                                 Modifier.fillMaxSize().testTag("profile-flow"), paddedDetails = true, panelReads = reads,
                                 contentPadding = PaddingValues(bottom = presentation.readingExtraSpace)) {
                                 item("discover-context") {
@@ -98,7 +98,7 @@ class DiscoveryDesignDeviceTest {
                                     Box(Modifier.fillMaxWidth().padding(horizontal = shellContentInset())) {
                                         ProfileMediaHero(model.media, presentation.heroHeight, Modifier.testTag("hero"),
                                             actionsEnabled = true, isCurrent = { true }, selection = mediaSelection,
-                                            favorite = false, onFavorite = {}, actionToken = token,
+                                            preference = Preference.NONE, onFavorite = {}, profile = model,
                                             compact = presentation.budget.compactGallery, onVisual = { visual = it })
                                     }
                                 }
@@ -123,13 +123,13 @@ class DiscoveryDesignDeviceTest {
                 val contact = layout.visibleItemsInfo.firstOrNull { it.key == "profile-contact" }
                 assertTrue(contact == null || contact.offset >= layout.viewportEndOffset)
             }
-            val favorite = rule.onNodeWithContentDescription("Als Favorit speichern").fetchSemanticsNode().boundsInRoot
+            val favBounds = rule.onNodeWithContentDescription("Als Favorit speichern").fetchSemanticsNode().boundsInRoot
             val measured = checkNotNull(visual).geometry
             val expected = measured.favoriteOrigin((48 * pxPerDp).toInt(), (6 * pxPerDp).toInt())
-            assertTrue(favorite.width >= 48 * pxPerDp - 1f && favorite.height >= 48 * pxPerDp - 1f)
-            assertEquals(hero.left + expected.x, favorite.left, 2f)
-            assertEquals(hero.top + expected.y, favorite.top, 2f)
-            val decisions = listOf("Rückgängig", "Nein", "Später", "Gefällt").map { label ->
+            assertTrue(favBounds.width >= 48 * pxPerDp - 1f && favBounds.height >= 48 * pxPerDp - 1f)
+            assertEquals(hero.left + expected.x, favBounds.left, 2f)
+            assertEquals(hero.top + expected.y, favBounds.top, 2f)
+            val decisions = listOf("Rückgängig", "Nein", "Überspringen", "Gefällt").map { label ->
                 rule.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
             }
             decisions.forEach { bounds ->
@@ -295,9 +295,14 @@ class DiscoveryDesignDeviceTest {
         val actions = mutableListOf<String>()
         rule.setContent {
             LadiesTheme {
-                val deck = SwipeDeckToken(null, 1)
-                val context = SwipeControlsContext(deck, SwipeCardToken(deck, 4, 1),
-                    SwipeActionToken(null, 1, 4, 1, 11, 1, Preference.NONE, false, emptyList()),
+                val card = DiscoveryCard(4, 1, "Fixture", "Ort", null, null, null, Preference.NONE,
+                    false, false, false, null)
+                val profile = ProfileReadModel(NativeProfileProjection(
+                    ProfileResponse(4, 11, "Fixture", "Ort", "", null, null, null),
+                    ProfileIdentity(1, "ACTIVE", null, false, false, false, null),
+                    PersonSummary(1, Preference.NONE, 1u), emptyList(), emptyList(), emptyList(),
+                ), true)
+                val context = SwipeControlsContext(null, card, profile,
                     true, true, AvailabilityMode.All, false, true)
                 LazyColumn(Modifier.width(168.dp).height(200.dp)) {
                     item {
@@ -308,7 +313,7 @@ class DiscoveryDesignDeviceTest {
                 }
             }
         }
-        val labels = listOf("Rückgängig", "Nein", "Später", "Gefällt")
+        val labels = listOf("Rückgängig", "Nein", "Überspringen", "Gefällt")
         val nodes = labels.map { rule.onNodeWithContentDescription(it) }
         val bounds = nodes.map { it.fetchSemanticsNode().boundsInRoot }
         val minimum = with(rule.density) { ShellMetrics.touch.toPx() } - 1f
@@ -394,7 +399,7 @@ class DiscoveryDesignDeviceTest {
     @Test fun gridMembershipChangeAnimatesPlacementAndUndoRestoresListing() {
         val initial = (1L..6L).map { id ->
             DiscoveryCard(id, id, "Fixture $id", "Ort", null, null, null, Preference.NONE,
-                false, false, false, false, null)
+                false, false, false, null)
         }
         var rows by mutableStateOf(initial)
         rule.setContent {
@@ -442,7 +447,7 @@ class DiscoveryDesignDeviceTest {
             val initial = (1L..4L).map { id ->
                 DiscoveryCard(id, id, "Fixture $id", "Ort", null, null,
                     image.absolutePath.takeIf { id == 4L }, Preference.NONE,
-                    false, false, false, false, null)
+                    false, false, false, null)
             }
             var rows by mutableStateOf(initial)
             rule.setContent {
@@ -493,7 +498,7 @@ class DiscoveryDesignDeviceTest {
     @Test fun gridProjectionPendingAndFailureDoNotReplaceValidScrollAnchor() {
         val rows = (1L..24L).map { id ->
             DiscoveryCard(id, id, "Fixture $id", "Ort", null, null, null, Preference.NONE,
-                false, false, false, false, null)
+                false, false, false, null)
         }
         val run = SearchResponse(
             query = SearchRequest("Leipzig", 20u, "", 18u, 60u, 140u, 200u, "{}"),
@@ -528,7 +533,7 @@ class DiscoveryDesignDeviceTest {
         var route by mutableStateOf(ShellRoute().select(DiscoverMode.Grid))
         var rows by mutableStateOf((1L..24L).map { id ->
             DiscoveryCard(id, id, "Fixture $id", "Ort", null, null, null, Preference.NONE,
-                false, false, false, false, null)
+                false, false, false, null)
         })
         rule.setContent {
             val holder = rememberSaveableStateHolder()
@@ -584,14 +589,14 @@ class DiscoveryDesignDeviceTest {
             assertTrue(bounds.height >= bounds.width / 1.03f - 1f)
             rule.onNodeWithText(name).assertDoesNotExist()
             rule.onNodeWithText("30").assertExists()
-            for ((label, value) in listOf("Gefällt" to Preference.LIKE, "Gefällt nicht" to Preference.DISLIKE,
-                "Bewertung entfernen" to Preference.NONE)) {
+            for ((label, value) in listOf("Favorit" to Preference.FAVORITE, "Gefällt" to Preference.LIKE,
+                "Gefällt nicht" to Preference.DISLIKE, "Bewertung entfernen" to Preference.NONE)) {
                 val action = card.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == label }
                 rule.runOnIdle { assertTrue(action.action()) }
                 card.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, gridPreferenceLabel(value)))
             }
         }
-        rule.runOnIdle { assertEquals(listOf(Preference.LIKE, Preference.DISLIKE, Preference.NONE,
-            Preference.LIKE, Preference.DISLIKE, Preference.NONE), decisions) }
+        rule.runOnIdle { assertEquals(listOf(Preference.FAVORITE, Preference.LIKE, Preference.DISLIKE, Preference.NONE,
+            Preference.FAVORITE, Preference.LIKE, Preference.DISLIKE, Preference.NONE), decisions) }
     }
 }
