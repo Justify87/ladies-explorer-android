@@ -171,9 +171,8 @@ class ProfileProjectionTest {
         val token = requireNotNull(state.swipeToken(fixtureSwipe())).copy(preference = Preference.LIKE)
         val deck = SwipeSession()
         val writes = mutableListOf<Preference>()
-        val write: suspend (Long, Long, Preference?, Preference) -> Preference = { listing, owner, expected, target ->
+        val write: suspend (Long, Preference?, Preference) -> Preference = { listing, expected, target ->
             assertEquals(4L, listing)
-            assertEquals(1L, owner)
             assertEquals(Preference.LIKE, expected)
             writes += target
             Preference.LIKE
@@ -186,7 +185,7 @@ class ProfileProjectionTest {
         commitProfilePreference(detail, Preference.DISLIKE, write, deck::visit)
         assertNull(deck.last)
         try {
-            commitProfilePreference(token, Preference.DISLIKE, { _, _, _, _ -> error("CAS failed") }, deck::visit)
+            commitProfilePreference(token, Preference.DISLIKE, { _, _, _ -> error("CAS failed") }, deck::visit)
             fail("Expected CAS failure")
         } catch (_: IllegalStateException) { }
         assertNull(deck.last)
@@ -204,10 +203,9 @@ class ProfileProjectionTest {
         var writes = 0
         val outcome = writeAndProject(
             write = {
-                commitProfilePreference(token, Preference.NONE, { listing, owner, expected, target ->
+                commitProfilePreference(token, Preference.NONE, { listing, expected, target ->
                     assertEquals(4L, listing)
-                    assertEquals(1L, owner)
-                    assertEquals(native, expected)
+                            assertEquals(native, expected)
                     val previous = native
                     native = target
                     writes++

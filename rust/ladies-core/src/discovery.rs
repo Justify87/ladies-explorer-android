@@ -676,8 +676,7 @@ mod tests {
         let updated = active_search_cards(&core, 1, &all).unwrap();
         assert_eq!(updated[0].age.as_deref(), Some("32"));
         assert_eq!(core.profile_identity(lb).unwrap().age, updated[0].age);
-        core.set_swipe_preference(la, a, Some(Preference::None), Preference::Like)
-            .unwrap();
+        core.set_swipe_preference(la, Preference::Like).unwrap();
         let liked = active_search_cards(&core, 1, &all).unwrap();
         assert_eq!(liked[1].listing_id, la);
         assert_eq!(liked[1].preference, Preference::Like);
@@ -688,7 +687,7 @@ mod tests {
         let visible = active_search_cards(&core, 1, &hide_likes).unwrap();
         assert_eq!(visible.len(), 1);
         assert_eq!(visible[0].listing_id, lb);
-        core.set_swipe_preference(la, a, Some(Preference::Like), Preference::None)
+        core.undo_swipe_preference(la, Preference::Like, Preference::None)
             .unwrap();
         core.set_preference(b, Preference::Dislike).unwrap();
         core.set_favorite(b, true).unwrap();
@@ -783,13 +782,8 @@ mod tests {
             hide_dislikes: true,
             ..Default::default()
         };
-        core.set_swipe_preference(
-            listings[1],
-            owners[1],
-            Some(Preference::Like),
-            Preference::None,
-        )
-        .unwrap();
+        core.undo_swipe_preference(listings[1], Preference::Like, Preference::None)
+            .unwrap();
         let cards = active_search_cards(&core, 1, &rules).unwrap();
         assert_eq!(cards.len(), 2);
         assert_eq!(cards[1].listing_id, listings[1]);
@@ -1018,7 +1012,7 @@ mod tests {
         assert_eq!(more.rows[1].person_id, a);
         assert!(more.rows[1].favorite);
         assert!(!more.has_more);
-        core.set_swipe_preference(first, a, Some(Preference::Like), Preference::Dislike)
+        core.undo_swipe_preference(first, Preference::Like, Preference::Dislike)
             .unwrap();
         let dislikes = saved(SavedPersonKind::Dislike, SavedPersonSort::Date, 100);
         assert_eq!(dislikes.total, 2);

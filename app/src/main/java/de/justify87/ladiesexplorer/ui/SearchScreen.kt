@@ -1,5 +1,6 @@
 package de.justify87.ladiesexplorer.ui
 
+import de.justify87.ladiesexplorer.core.DiscoveryCard
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -46,17 +47,16 @@ internal fun SearchScreen(
     canStartSearch: Boolean,
     canEditDraft: Boolean,
     onDraftChange: ((SearchDraft) -> SearchDraft) -> Unit,
-    onReset: () -> Boolean,
+    onReset: () -> Unit,
     onSaveDefault: () -> Unit,
     onPreviewStart: (SearchPreviewLease) -> Unit,
     onPreviewStop: (SearchPreviewLease) -> Unit,
-    onSearch: (SearchSubmitAction) -> Unit,
+    onSearch: (SearchDraft) -> Unit,
     onCancelSearch: () -> Unit,
-    onSave: (SavedEditorAction) -> Unit,
+    onSave: () -> Unit,
     onName: (String) -> Unit,
     onCancelEdit: () -> Unit,
-    generation: Long,
-    onProfile: (SearchResultOpenAction) -> Unit,
+    onProfile: (DiscoveryCard) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val editor = saved.editor
@@ -113,17 +113,17 @@ internal fun SearchScreen(
                             style = MaterialTheme.typography.labelSmall)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             OutlinedButton(onClick = onCancelEdit, enabled = !saved.blockingNavigation, modifier = Modifier.heightIn(min = 48.dp)) { Text("Abbrechen") }
-                            Button(onClick = { onSave(SavedEditorAction(editor, saved.actionGeneration)) }, enabled = enabled && editor.name.isNotBlank() && editor.name.length <= 100 && draft.city.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp)) {
+                            Button(onClick = onSave, enabled = enabled && editor.name.isNotBlank() && editor.name.length <= 100 && draft.city.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp)) {
                                 Text(if (saved.operation == SavedOperation.Write) "Speichert …" else "Speichern")
                             }
                         }
                     } else {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.Center) {
                             OutlinedButton(onClick = {
-                                if (currentFilterContext === filterContext && onReset()) filterQuery = ""
+                                if (currentFilterContext === filterContext) { onReset(); filterQuery = "" }
                             }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reset") }
                             Button(onClick = if (state.loading) onCancelSearch else ({
-                                if (currentFilterContext === filterContext) onSearch(SearchSubmitAction(draft, generation))
+                                if (currentFilterContext === filterContext) onSearch(draft)
                             }), enabled = !state.searchCancelling && (state.loading || (canStartSearch && enabled && state.city.isNotBlank())), modifier = Modifier.heightIn(min = 48.dp)) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(if (state.searchCancelling) "Wird beendet …" else if (state.loading) "Abbrechen" else "Suchen")
@@ -204,7 +204,7 @@ internal fun SearchScreen(
                         }
                     }
                     items(state.activeCards.takeUnless { state.activeProjectionPending || state.activeProjectionError != null }.orEmpty(), key = { it.listingId }) { card ->
-                        SearchResultRow(SearchResultOpenAction(card, response.searchRunId, generation), onProfile)
+                        SearchResultRow(card, onProfile)
                     }
                 } else {
                     if (editor != null) item {
@@ -241,9 +241,8 @@ internal fun SearchScreen(
 }
 
 @Composable
-private fun SearchResultRow(action: SearchResultOpenAction, onProfile: (SearchResultOpenAction) -> Unit) {
-    val card = action.card
-    Card(modifier = Modifier.fillMaxWidth(), onClick = { onProfile(action) },
+private fun SearchResultRow(card: DiscoveryCard, onProfile: (DiscoveryCard) -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth(), onClick = { onProfile(card) },
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
         Row(

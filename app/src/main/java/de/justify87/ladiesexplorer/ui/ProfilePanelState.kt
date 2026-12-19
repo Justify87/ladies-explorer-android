@@ -8,6 +8,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /** Reads survive scrolling; replacing the projection cancels them. */
@@ -23,11 +25,7 @@ internal class ProfilePanels(
 ) {
     private data class FactsKey(val snapshot: Long?, val filters: String)
     private var factsKey: FactsKey? = seed?.let { FactsKey(seedSnapshot, seedFilters) }
-    var factsGeneration by mutableLongStateOf(0L)
-        private set
     private var detailRequested = seed != null
-    var detailGeneration by mutableLongStateOf(0L)
-        private set
     private var closed = false
     private var factsRetry: Job? = null
     private var detailRetry: Job? = null
@@ -46,18 +44,16 @@ internal class ProfilePanels(
         private set
     var comparing by mutableStateOf(false)
         private set
-    var comparisonGeneration by mutableIntStateOf(0)
-        private set
 
-    fun retryFacts(renderedGeneration: Long) {
+    fun retryFacts() {
         val key = factsKey ?: return
-        if (closed || factsError == null || renderedGeneration != factsGeneration) return
+        if (closed || factsError == null) return
         factsKey = null
         factsRetry = scope.launch(start = CoroutineStart.UNDISPATCHED) { loadFacts(key.snapshot, key.filters) }
     }
 
-    fun retryDetail(renderedGeneration: Long) {
-        if (closed || detailError == null || renderedGeneration != detailGeneration) return
+    fun retryDetail() {
+        if (closed || detailError == null) return
         detailRequested = false
         detailRetry = scope.launch(start = CoroutineStart.UNDISPATCHED) { loadDetail() }
     }
@@ -66,18 +62,17 @@ internal class ProfilePanels(
         val key = FactsKey(snapshot, filters)
         if (closed || factsKey == key) return
         factsKey = key
-        val generation = ++factsGeneration
         facts = null
         factsError = null
         try {
             val result = if (snapshot != null) readFacts(snapshot, filters)
                 else error("Kein gespeicherter Snapshot")
-            if (!closed && generation == factsGeneration) facts = result
+            if (!closed && factsKey == key) facts = result
         } catch (cancel: CancellationException) {
-            if (generation == factsGeneration) factsKey = null
+            if (factsKey == key) factsKey = null
             throw cancel
         } catch (failure: Exception) {
-            if (!closed && generation == factsGeneration)
+            if (!closed && factsKey == key)
                 factsError = failure.message ?: "Profilfelder nicht verfügbar"
         }
     }
@@ -85,17 +80,16 @@ internal class ProfilePanels(
     suspend fun loadDetail() {
         if (closed || detailRequested) return
         detailRequested = true
-        val generation = ++detailGeneration
         detail = null
         detailError = null
         try {
             val result = readDetail(personId ?: error("Personenzuordnung nicht verfügbar"))
-            if (!closed && generation == detailGeneration) detail = result
+            if (!closed) detail = result
         } catch (cancel: CancellationException) {
-            if (generation == detailGeneration) detailRequested = false
+            detailRequested = false
             throw cancel
         } catch (failure: Exception) {
-            if (!closed && generation == detailGeneration)
+            if (!closed)
                 detailError = failure.message ?: "Personendaten nicht verfügbar"
         }
     }
@@ -103,30 +97,27 @@ internal class ProfilePanels(
     fun compare(from: Long, to: Long) {
         if (closed) return
         val owner = personId ?: return
-        val generation = ++comparisonGeneration
         comparisonJob?.cancel()
         comparing = true
         comparison = null
         comparisonError = null
-        comparisonJob = scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val result = readComparison(owner, from, to)
-                if (generation == comparisonGeneration) comparison = result
+                currentCoroutineContext().ensureActive()
+                comparison = result
             } catch (cancel: CancellationException) { throw cancel }
             catch (failure: Exception) {
-                if (generation == comparisonGeneration) comparisonError = failure.message ?: "Snapshots nicht verfügbar"
+                comparisonError = failure.message ?: "Snapshots nicht verfügbar"
             } finally {
-                if (generation == comparisonGeneration) comparing = false
+                if (comparisonJob === currentCoroutineContext()[Job]) comparing = false
             }
         }
-    }
-
-    fun dismissComparison(renderedGeneration: Int) {
-        if (!closed && renderedGeneration == comparisonGeneration) closeComparison()
+        comparisonJob = job
+        job.start()
     }
 
     fun closeComparison() {
-        comparisonGeneration++
         comparisonJob?.cancel()
         comparisonJob = null
         comparing = false
@@ -136,8 +127,6 @@ internal class ProfilePanels(
 
     fun close() {
         closed = true
-        factsGeneration++
-        detailGeneration++
         factsRetry?.cancel()
         detailRetry?.cancel()
         closeComparison()

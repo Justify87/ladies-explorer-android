@@ -47,7 +47,7 @@ class DiscoveryDesignDeviceTest {
                     listingNew = false, hasVideo = false, age = null),
                 PersonSummary(1, Preference.NONE, false, 1u),
                 listOf(medium), emptyList(), emptyList()), true)
-            val notes = NoteEditorActions({ _, _ -> }, { _, _ -> }, { _, _, _ -> }, { _, _ -> }, { _, _ -> })
+            val notes = NoteEditorActions({ _, _ -> }, { _, _, _ -> })
             val reads = ProfilePanelReads({ _, _ -> ProfileFacts(emptyList(), emptyList(), emptyList(), emptyList(), emptyList()) },
                 { PersonDetail(emptyList(), 0u, 0u, 0u, 0u) }, { _, _, _ -> emptyList() })
             var model by mutableStateOf(fixture(true))
@@ -231,12 +231,12 @@ class DiscoveryDesignDeviceTest {
     @Test fun gridUndoUsesCurrentReceiptAndRemainsAvailableWhenLocalCardDisappears() {
         val receipt = GridUndoReceipt(null, 11L, 12L, Preference.NONE, Preference.LIKE)
         var state by mutableStateOf(DiscoverUiState(loading = false, actionSurface = ProfileActionSurface.GRID,
-            actionGeneration = 5, gridUndo = receipt))
-        val undos = mutableListOf<GridUndoAction>()
+            gridUndo = receipt))
+        val undos = mutableListOf<Unit>()
         rule.setContent {
             LadiesTheme {
                 DiscoveryGridScreen(state, SearchUiState(), onLoadMore = {},
-                    onDecision = { _, _ -> }, onUndo = { undos.add(it); state = state.copy(gridUndo = null) },
+                    onDecision = { _, _ -> }, onUndo = { undos.add(Unit); state = state.copy(gridUndo = null) },
                     onProfile = {}, chrome = {}, onCancelSearch = {},
                     modifier = Modifier.width(360.dp).height(480.dp))
             }
@@ -245,9 +245,9 @@ class DiscoveryDesignDeviceTest {
         rule.onNodeWithText("Keine Treffer.").assertExists()
         rule.runOnIdle { state = state.copy(busy = true) }
         undo.assertIsNotEnabled()
-        rule.runOnIdle { state = state.copy(busy = false, actionGeneration = 6) }
+        rule.runOnIdle { state = state.copy(busy = false) }
         undo.performClick()
-        rule.runOnIdle { assertEquals(listOf(GridUndoAction(receipt, 6)), undos) }
+        rule.runOnIdle { assertEquals(listOf(Unit), undos) }
         undo.assertDoesNotExist()
     }
 

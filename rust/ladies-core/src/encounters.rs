@@ -135,16 +135,16 @@ fn read_one(db: &Connection, id: i64) -> Result<Option<Encounter>, CoreError> {
     Ok(result)
 }
 
-fn require_current(db: &Connection, person_id: i64, expected: &Encounter) -> Result<(), CoreError> {
-    if expected.person_id != person_id
-        || read_one(db, expected.encounter_id)?.as_ref() != Some(expected)
-    {
-        return Err(CoreError::IdentityConflict(
-            "Encounter has changed; reload before editing".into(),
+fn require_owned(db: &Connection, person_id: i64, encounter_id: i64) -> Result<(), CoreError> {
+    let owned: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM encounters WHERE encounter_id=?1 AND person_id=?2)",
+        params![encounter_id, person_id],
+        |r| r.get(0),
+    )?;
+    if !owned {
+        return Err(CoreError::InvalidInput(
+            "Encounter not found for person".into(),
         ));
-    }
-    if let Some(listing) = expected.values.listing_id {
-        require_listing_owner(db, listing, person_id, OWNER_CHANGED)?;
     }
     Ok(())
 }
@@ -209,20 +209,18 @@ pub(crate) fn update(
     core: &LadiesCore,
     listing_id: i64,
     person_id: i64,
-    expected: Encounter,
+    encounter_id: i64,
     values: EncounterValues,
 ) -> Result<Encounter, CoreError> {
     let mut db = core.connection()?;
     let tx = db.transaction()?;
     require_listing_owner(&tx, listing_id, person_id, OWNER_CHANGED)?;
-    require_current(&tx, person_id, &expected)?;
+    require_owned(&tx, person_id, encounter_id)?;
     validate(&tx, person_id, &values)?;
-    // Even identical edits within one clock tick invalidate an older editor.
     tx.execute(
         "UPDATE encounters SET listing_id=?1,occurred_at=?2,duration_minutes=?3,
          total_price_cents=?4,overall_rating=?5,sympathy_rating=?6,note=?7,base_price_cents=?8,
-         updated_at=MAX(strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-                        strftime('%Y-%m-%dT%H:%M:%fZ',updated_at,'+0.001 seconds'))
+         updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
          WHERE encounter_id=?9",
         params![
             values.listing_id,
@@ -233,13 +231,11 @@ pub(crate) fn update(
             values.sympathy_rating,
             values.note,
             values.base_price_cents,
-            expected.encounter_id
+            encounter_id
         ],
     )?;
-    if expected.values.services != values.services {
-        replace_services(&tx, expected.encounter_id, &values.services)?;
-    }
-    let result = read_one(&tx, expected.encounter_id)?
+    replace_services(&tx, encounter_id, &values.services)?;
+    let result = read_one(&tx, encounter_id)?
         .ok_or_else(|| CoreError::Storage("Updated encounter missing".into()))?;
     tx.commit()?;
     Ok(result)
@@ -249,15 +245,15 @@ pub(crate) fn delete(
     core: &LadiesCore,
     listing_id: i64,
     person_id: i64,
-    expected: Encounter,
+    encounter_id: i64,
 ) -> Result<(), CoreError> {
     let mut db = core.connection()?;
     let tx = db.transaction()?;
     require_listing_owner(&tx, listing_id, person_id, OWNER_CHANGED)?;
-    require_current(&tx, person_id, &expected)?;
+    require_owned(&tx, person_id, encounter_id)?;
     tx.execute(
         "DELETE FROM encounters WHERE encounter_id=?1",
-        [expected.encounter_id],
+        [encounter_id],
     )?;
     tx.commit()?;
     Ok(())
@@ -282,7 +278,7 @@ mod tests {
     }
 
     #[test]
-    fn crud_across_listings_checks_owner_and_editor_snapshot() {
+    fn crud_across_listings_checks_owner() {
         let core = LadiesCore::new(":memory:".into()).unwrap();
         let person = core.create_person(None).unwrap();
         let other = core.create_person(None).unwrap();
@@ -318,16 +314,20 @@ mod tests {
         ];
         changed.overall_rating = Some(5);
         changed.duration_minutes = Some(15);
-        let updated = update(&core, second, person, original.clone(), changed.clone()).unwrap();
+        let updated = update(
+            &core,
+            second,
+            person,
+            original.encounter_id,
+            changed.clone(),
+        )
+        .unwrap();
         assert_eq!(updated.values, changed);
-        assert_ne!(updated.updated_at, original.updated_at);
-        assert!(update(&core, listing, person, original.clone(), values()).is_err());
-        assert!(delete(&core, listing, person, original).is_err());
         assert!(list(&core, foreign, person).is_err());
         let mut invalid = values();
         invalid.listing_id = Some(foreign);
-        assert!(update(&core, listing, person, updated.clone(), invalid).is_err());
-        assert!(delete(&core, foreign, other, updated.clone()).is_err());
+        assert!(update(&core, listing, person, updated.encounter_id, invalid).is_err());
+        assert!(delete(&core, foreign, other, updated.encounter_id).is_err());
         assert_eq!(list(&core, listing, person).unwrap(), vec![updated.clone()]);
         let mut older = values();
         older.occurred_at = "2026-11-23T12:00:00.000Z".into();
@@ -337,8 +337,8 @@ mod tests {
             vec![updated.clone(), older.clone()]
         );
         assert!(older.values.total_price_cents.is_none());
-        delete(&core, second, person, updated.clone()).unwrap();
-        assert!(delete(&core, second, person, updated).is_err());
+        delete(&core, second, person, updated.encounter_id).unwrap();
+        assert!(delete(&core, second, person, updated.encounter_id).is_err());
         assert_eq!(list(&core, listing, person).unwrap(), vec![older]);
         let db = core.connection().unwrap();
         let children: i64 = db
@@ -348,7 +348,7 @@ mod tests {
     }
 
     #[test]
-    fn child_changes_are_atomic_and_part_of_editor_snapshot() {
+    fn child_changes_are_atomic() {
         let core = LadiesCore::new(":memory:".into()).unwrap();
         let person = core.create_person(None).unwrap();
         let listing = core
@@ -365,7 +365,7 @@ mod tests {
         assert!(original.values.total_price_cents.is_none());
         let mut invalid = input.clone();
         invalid.services[0].amount_cents = Some(-1);
-        assert!(update(&core, listing, person, original.clone(), invalid).is_err());
+        assert!(update(&core, listing, person, original.encounter_id, invalid).is_err());
         assert_eq!(
             list(&core, listing, person).unwrap(),
             vec![original.clone()]
@@ -393,7 +393,7 @@ mod tests {
             vec![original.clone()]
         );
         assert!(matches!(
-            update(&core, listing, person, original.clone(), failing),
+            update(&core, listing, person, original.encounter_id, failing),
             Err(CoreError::Storage(reason)) if reason.contains("fixture encounter rollback")
         ));
         assert_eq!(
@@ -409,11 +409,9 @@ mod tests {
             )
             .unwrap();
         }
-        assert!(update(&core, listing, person, original.clone(), input.clone()).is_err());
-        assert!(delete(&core, listing, person, original).is_err());
         let current = list(&core, listing, person).unwrap().remove(0);
         input.services.clear();
-        let updated = update(&core, listing, person, current, input.clone()).unwrap();
+        let updated = update(&core, listing, person, current.encounter_id, input.clone()).unwrap();
         assert_eq!(updated.values, input);
         assert_eq!(list(&core, listing, person).unwrap(), vec![updated]);
     }

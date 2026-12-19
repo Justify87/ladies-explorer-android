@@ -825,9 +825,9 @@ mod tests {
         let target_listing = core
             .add_listing(target, None, "LADIES".into(), "2".into(), None)
             .unwrap();
-        core.save_person_note(listing, source, None, Some("Source note".into()))
+        core.save_person_note(listing, source, Some("Source note".into()))
             .unwrap();
-        core.save_person_note(target_listing, target, None, Some("Target note".into()))
+        core.save_person_note(target_listing, target, Some("Target note".into()))
             .unwrap();
         let encounter_values = crate::EncounterValues {
             listing_id: Some(listing),
@@ -1026,10 +1026,9 @@ mod tests {
         assert_eq!(merged.values, encounter_values);
         assert!(core.encounters(listing, source).is_err());
         assert!(
-            core.delete_encounter(listing, source, encounter.clone())
+            core.delete_encounter(listing, source, encounter.encounter_id)
                 .is_err()
         );
-        assert!(core.delete_encounter(listing, target, encounter).is_err());
         let prices = core.price_overview(target_listing, target).unwrap();
         assert_eq!(prices.lists.len(), 1);
         assert_eq!(prices.lists[0].person_id, target);
@@ -1038,25 +1037,8 @@ mod tests {
         assert_eq!(prices.lists[0].values, price_values);
         assert_eq!(prices.last_paid.unwrap().amount_cents, 0);
         assert!(core.price_overview(listing, source).is_err());
-        assert!(core.delete_price_list(listing, target, price).is_err());
-        // The listing survives; stale owner tokens must fail CAS and note writes.
-        assert!(
-            core.set_swipe_preference(listing, source, None, crate::Preference::Like)
-                .is_err()
-        );
-        assert!(
-            core.set_swipe_preference(
-                listing,
-                source,
-                Some(crate::Preference::None),
-                crate::Preference::Dislike
-            )
-            .is_err()
-        );
-        assert!(
-            core.save_person_note(listing, source, Some("Source note".into()), None)
-                .is_err()
-        );
+        // The listing survives; a stale owner must not be able to write notes.
+        assert!(core.save_person_note(listing, source, None).is_err());
         assert!(
             core.confirm_identity_match(listing, source, expected_snapshot, target)
                 .is_err()

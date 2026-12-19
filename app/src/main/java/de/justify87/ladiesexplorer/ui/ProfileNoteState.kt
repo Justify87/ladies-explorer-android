@@ -1,21 +1,12 @@
 package de.justify87.ladiesexplorer.ui
 
-/** A refresh never silently rebases a dirty draft. */
-internal data class NoteDraft(
-    val expected: String?,
-    val text: String,
-    val observed: String? = expected,
-) {
-    val dirty: Boolean get() = text != expected.orEmpty()
-    val conflict: Boolean get() = dirty && expected != observed
+/** The last input wins: a read never overwrites a dirty draft, autosave writes it. */
+internal data class NoteDraft(val saved: String?, val text: String) {
+    val dirty: Boolean get() = text.takeUnless { it.isBlank() } != saved?.takeUnless { it.isBlank() }
 
-    fun reconcile(saved: String?): NoteDraft =
-        if (!dirty || text == saved.orEmpty()) from(saved) else copy(observed = saved)
+    fun reconcile(persisted: String?): NoteDraft = if (!dirty) from(persisted) else copy(saved = persisted)
 
-    fun edit(value: String): NoteDraft = copy(text = value).reconcile(observed)
-
-    fun useStored(): NoteDraft = from(observed)
-    fun keepDraft(): NoteDraft = copy(expected = observed)
+    fun edit(value: String): NoteDraft = copy(text = value)
 
     companion object {
         fun from(saved: String?) = NoteDraft(saved, saved.orEmpty())
@@ -36,15 +27,6 @@ internal data class NoteEditorState(
     fun committed(note: String?) = NoteEditorState(draft = NoteDraft.from(note))
 
     fun canEdit() = draft != null && !loading && !readError
-
-    fun canDiscard(rendered: NoteDraft) =
-        !loading && draft == rendered && rendered.dirty
-
-    fun canKeep(rendered: NoteDraft) =
-        canDiscard(rendered) && !readError && rendered.conflict
-
-    fun canSave(rendered: NoteDraft) =
-        canDiscard(rendered) && !readError && !rendered.conflict
 }
 
 internal fun Map<Long, NoteEditorState>.updateNote(
@@ -57,10 +39,7 @@ internal fun Map<Long, NoteEditorState>.dirtyOwners(vararg owners: Long): List<L
 
 internal data class NoteEditorActions(
     val load: suspend (Long, Long) -> Unit,
-    val edit: (Long, String) -> Unit,
-    val save: (Long, Long, NoteDraft) -> Unit,
-    val useStored: (Long, NoteDraft) -> Unit,
-    val keepDraft: (Long, NoteDraft) -> Unit,
+    val edit: (Long, Long, String) -> Unit,
 )
 
 /** Callbacks carry the rendered owner and context. */
@@ -68,14 +47,11 @@ internal fun NoteEditorActions.boundTo(
     token: ProfileIdentityToken?,
     isCurrent: (ProfileIdentityToken) -> Boolean,
 ): NoteEditorActions {
-    fun admitted(owner: Long, listing: Long? = null) = token != null &&
-        token.ownerId == owner && (listing == null || token.listingId == listing) && isCurrent(token)
+    fun admitted(owner: Long, listing: Long) = token != null &&
+        token.ownerId == owner && token.listingId == listing && isCurrent(token)
     return NoteEditorActions(
         load = { listing, owner -> if (admitted(owner, listing)) load(listing, owner) },
-        edit = { owner, value -> if (admitted(owner)) edit(owner, value) },
-        save = { listing, owner, draft -> if (admitted(owner, listing)) save(listing, owner, draft) },
-        useStored = { owner, draft -> if (admitted(owner)) useStored(owner, draft) },
-        keepDraft = { owner, draft -> if (admitted(owner)) keepDraft(owner, draft) },
+        edit = { listing, owner, value -> if (admitted(owner, listing)) edit(listing, owner, value) },
     )
 }
 

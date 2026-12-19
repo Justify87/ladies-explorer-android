@@ -1,5 +1,7 @@
 package de.justify87.ladiesexplorer.ui
 
+import de.justify87.ladiesexplorer.core.DiscoveryCard
+import de.justify87.ladiesexplorer.core.DiscoveryCursor
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -43,10 +45,10 @@ import de.justify87.ladiesexplorer.core.Preference
 internal fun DiscoveryGridScreen(
     discovery: DiscoverUiState,
     search: SearchUiState,
-    onLoadMore: (GridPageAction) -> Unit,
-    onDecision: (GridLikeAction, Preference) -> Unit,
-    onUndo: (GridUndoAction) -> Unit,
-    onProfile: (GridLikeAction) -> Unit,
+    onLoadMore: (DiscoveryCursor) -> Unit,
+    onDecision: (DiscoveryCard, Preference) -> Unit,
+    onUndo: () -> Unit,
+    onProfile: (DiscoveryCard) -> Unit,
     chrome: @Composable () -> Unit,
     onCancelSearch: () -> Unit,
     modifier: Modifier = Modifier,
@@ -58,11 +60,11 @@ internal fun DiscoveryGridScreen(
     val emptyState = discoveryEmptyState(discovery, search)
     val loadingResults = emptyState == DiscoveryEmptyState.Loading
     val enabled = !discovery.busy && !discovery.loading && !search.loading && !search.actionBusy
-    val undoAction = discovery.gridUndo?.let { GridUndoAction(it, discovery.actionGeneration) }
-    val canUndo = undoAction != null && gridUndoMatches(discovery, search, undoAction)
-    val pageAction = if (active) null else discovery.nextCursor?.let { GridPageAction(it, discovery.actionGeneration) }
-    val canPage = pageAction != null && gridPageMatches(discovery, search, pageAction)
-    val showPage = pageAction != null && (cards.isNotEmpty() || !loadingResults)
+    val hasUndo = discovery.gridUndo != null
+    val canUndo = hasUndo && enabled
+    val pageCursor = if (active) null else discovery.nextCursor
+    val canPage = pageCursor != null && enabled && !discovery.loadingMore
+    val showPage = pageCursor != null && (cards.isNotEmpty() || !loadingResults)
     var anchorKey by rememberSaveable { mutableStateOf<String?>(null) }
     var anchorIndex by rememberSaveable { mutableIntStateOf(0) }
     var anchorOffset by rememberSaveable { mutableIntStateOf(0) }
@@ -71,7 +73,7 @@ internal fun DiscoveryGridScreen(
         val showStatus = hasDiscoverySearchStatus(search)
         val keys = buildList {
             if (inlineChrome) add("discovery-chrome")
-            if (inlineChrome && undoAction != null) add("grid-undo")
+            if (inlineChrome && hasUndo) add("grid-undo")
             if (showStatus) add("search-status")
             if (discovery.mutationError != null) add("mutation-error")
             if (discovery.error != null) add("error")
@@ -101,18 +103,18 @@ internal fun DiscoveryGridScreen(
                 snapshotFlow { currentAnchor() }.filterNotNull().collect { saveAnchor(it) }
             }
         }
-        LaunchedEffect(listState, pageAction, canPage, discovery.error) {
-            if (pageAction != null && canPage && discovery.error == null) {
+        LaunchedEffect(listState, pageCursor, canPage, discovery.error) {
+            if (pageCursor != null && canPage && discovery.error == null) {
                 snapshotFlow {
                     val layout = listState.layoutInfo
                     nearDiscoveryEnd(layout.visibleItemsInfo.lastOrNull()?.index ?: -1, layout.totalItemsCount)
                 }.first { it }
-                onLoadMore(pageAction)
+                onLoadMore(pageCursor)
             }
         }
         Column(Modifier.fillMaxSize()) {
             if (!inlineChrome) Box(Modifier.fillMaxWidth().padding(horizontal = contentInset)) { chrome() }
-            if (!inlineChrome && undoAction != null) GridUndoButton(undoAction, canUndo, onUndo)
+            if (!inlineChrome && hasUndo) GridUndoButton(canUndo, onUndo)
             // Context replacement must not retain outgoing images from an invalid membership.
             key(presentationContext, membershipUnknown) {
                 LazyVerticalGrid(
@@ -124,8 +126,8 @@ internal fun DiscoveryGridScreen(
                     verticalArrangement = Arrangement.spacedBy(ShellMetrics.small),
                 ) {
                     if (inlineChrome) item(key = "discovery-chrome", span = { GridItemSpan(maxLineSpan) }) { chrome() }
-                    if (inlineChrome && undoAction != null) item(key = "grid-undo", span = { GridItemSpan(maxLineSpan) }) {
-                        GridUndoButton(undoAction, canUndo, onUndo)
+                    if (inlineChrome && hasUndo) item(key = "grid-undo", span = { GridItemSpan(maxLineSpan) }) {
+                        GridUndoButton(canUndo, onUndo)
                     }
                     if (showStatus) {
                         item(key = "search-status", span = { GridItemSpan(maxLineSpan) }) {
@@ -155,7 +157,6 @@ internal fun DiscoveryGridScreen(
                         }
                     }
                     items(cards, key = { it.listingId }) { card ->
-                        val action = GridLikeAction(card, search.response?.searchRunId, discovery.actionGeneration)
                         ProfileGridCard(
                             name = card.name,
                             age = card.age,
@@ -164,14 +165,14 @@ internal fun DiscoveryGridScreen(
                             preference = card.preference,
                             modifier = Modifier.animateItem(
                                 fadeInSpec = tween(160), placementSpec = spring(stiffness = 500f), fadeOutSpec = tween(140)),
-                            decisionOwner = action,
+                            decisionOwner = card,
                             touchGate = touchGate,
                             enabled = enabled,
                             onOpen = {
                                 currentAnchor()?.let(::saveAnchor)
-                                onProfile(action)
+                                onProfile(card)
                             },
-                            onDecision = { target -> onDecision(action, target) },
+                            onDecision = { target -> onDecision(card, target) },
                         )
                     }
                     if (showPage) {
@@ -181,7 +182,7 @@ internal fun DiscoveryGridScreen(
                                     CircularProgressIndicator(Modifier.size(24.dp))
                                 }
                             } else {
-                                TextButton(onClick = { onLoadMore(pageAction) }, enabled = canPage, modifier = Modifier.fillMaxWidth()) {
+                                TextButton(onClick = { pageCursor?.let(onLoadMore) }, enabled = canPage, modifier = Modifier.fillMaxWidth()) {
                                     Text("Weitere Profile")
                                 }
                             }
@@ -198,8 +199,8 @@ internal fun profileGridCells(): GridCells =
     GridCells.Adaptive(if (LocalDensity.current.fontScale >= 1.5f) 240.dp else 148.dp)
 
 @Composable
-private fun GridUndoButton(action: GridUndoAction, enabled: Boolean, onUndo: (GridUndoAction) -> Unit) {
-    TextButton(onClick = { onUndo(action) }, enabled = enabled,
+private fun GridUndoButton(enabled: Boolean, onUndo: () -> Unit) {
+    TextButton(onClick = onUndo, enabled = enabled,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text("Letzte Entscheidung rückgängig")
     }

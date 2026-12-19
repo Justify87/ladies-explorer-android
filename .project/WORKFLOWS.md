@@ -9,9 +9,10 @@ Einzige maßgebliche Quelle für PR-Lebenszyklus, CI-Iteration und Merge-Gate. I
 - **Ablauf Draft → Ready:**
   1. Alle `wo-*`-Commits auf dem Feature-Branch umsetzen, Draft-PR eröffnen.
   2. Schmale CI (§2) im Draft, Fehler im Draft beheben; Prüfungen risikogerecht (Fehler, Cancel, Back, Lifecycle, Integrität, positive/negative Regressionen).
-  3. Code, Tests, Verträge und den bedingt vorbereiteten Roadmap-Abschluss im selben PR fertigstellen; abgeschlossenes `.project/PLAN.md` löschen, Kandidaten-Commit einfrieren.
+  3. Code, Tests, Verträge und den bedingt vorbereiteten Roadmap-Abschluss im selben PR fertigstellen; `.project/PLAN.md` gemäß Planregel bereinigen, Kandidaten-Commit einfrieren.
   4. **Einen** unabhängigen Zero-History-Review auf dem eingefrorenen Kandidaten ausführen (§5).
   5. **Ready** setzen; das löst die volle PR-Prüfung aus (§3).
+- **Planregel für Meilensteine:** Gliedert `.project/PLAN.md` eine Aufgabe in mehrere Meilenstein-PRs, bleibt die Datei bis zum letzten Meilenstein auf `main`. Jeder Meilenstein-PR entfernt vor Ready nur seine erledigten WOs; der letzte löscht die Datei. Ein einzelner PR löscht sie vor Ready.
 - **Nie pushen, während der PR Ready ist.** Pushes auf einen Ready-PR starten keinen PR-Lauf. Bei Fehlern oder Basis-/HEAD-Drift: zurück auf Draft, Ursachen gesammelt beheben bzw. Basis integrieren, bei Codeänderung den Review einmal wiederholen, erneut Ready setzen. Nur der neueste Ready-Lauf auf exakt dem Kandidaten zählt.
 - **PR-Beschreibung:** Aufgabe, Ausgangscommit, Änderungen, tatsächlich vorhandene Prüf-/Reviewbelege, Reste und Scope-Abweichungen. Ausstehende Prüfungen nie als erfolgreich bezeichnen. Belege und Zwischenstände in PR-Metadaten bzw. Chat, nicht als zusätzliche Commits.
 - **Kein Polling bei laufender CI:** unterbrechen und PR, HEAD, Merge-Basis, Run-Link (oder „noch nicht verfügbar“), Stand und nächsten Schritt nennen.

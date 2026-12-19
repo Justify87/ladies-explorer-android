@@ -46,91 +46,9 @@ internal class SearchPreviewOwner {
     fun clear() { current = null }
 }
 
-internal data class SearchDraftEditAction(val generation: Long, val paneGeneration: Long)
-
-internal fun searchDraftEditMatches(
-    discovery: DiscoverUiState, search: SearchUiState, saved: SavedSearchUiState, action: SearchDraftEditAction,
-): Boolean =
-    discovery.actionSurface == ProfileActionSurface.SEARCH &&
-        discovery.actionGeneration == action.generation &&
-        saved.pane == SearchPane.Filters && saved.actionGeneration == action.paneGeneration && !saved.busy &&
+internal fun searchEditable(search: SearchUiState, saved: SavedSearchUiState): Boolean =
+    saved.pane == SearchPane.Filters && !saved.busy &&
         search.defaultReady && !search.defaultSaving && !search.loading && !search.actionBusy && !search.profileOpen
-
-internal fun searchDraftResetMatches(
-    discovery: DiscoverUiState, search: SearchUiState, saved: SavedSearchUiState,
-    action: SearchDraftEditAction, renderedDraft: SearchDraft,
-): Boolean =
-    searchDraftEditMatches(discovery, search, saved, action) && SearchDraft.from(search) == renderedDraft
-
-internal data class SearchSubmitAction(
-    val draft: SearchDraft,
-    val generation: Long,
-)
-
-internal fun searchSubmitMatches(
-    discovery: DiscoverUiState, search: SearchUiState, saved: SavedSearchUiState, action: SearchSubmitAction,
-): Boolean =
-    discovery.actionSurface == ProfileActionSurface.SEARCH &&
-        discovery.actionGeneration == action.generation &&
-        saved.pane == SearchPane.Filters && !saved.busy &&
-        !discovery.busy && search.defaultReady && !search.defaultSaving && !search.loading && !search.actionBusy && !search.profileOpen &&
-        action.draft.city.isNotBlank() && SearchDraft.from(search) == action.draft
-
-internal data class SearchCancelAction(
-    val surface: ProfileActionSurface,
-    val generation: Long,
-    val attemptId: Long,
-    val swipeSession: Long? = null,
-)
-
-internal fun searchCancelMatches(
-    discovery: DiscoverUiState, search: SearchUiState, saved: SavedSearchUiState,
-    swipeVisible: Boolean, action: SearchCancelAction,
-): Boolean {
-    if (!search.loading || search.searchCancelling || search.profileOpen || search.searchAttemptId != action.attemptId ||
-        discovery.actionGeneration != action.generation || discovery.actionSurface != action.surface) return false
-    return when (action.surface) {
-        ProfileActionSurface.NONE -> swipeVisible && action.swipeSession == discovery.swipeSessionId
-        ProfileActionSurface.GRID, ProfileActionSurface.MAP -> !swipeVisible && action.swipeSession == null
-        ProfileActionSurface.SEARCH -> !swipeVisible && action.swipeSession == null && saved.pane == SearchPane.Filters
-        else -> false
-    }
-}
-
-internal data class DiscoveryAvailabilityAction(
-    val runId: Long?,
-    val draft: SearchDraft?,
-    val generation: Long,
-    val surface: ProfileActionSurface = ProfileActionSurface.GRID,
-)
-
-internal fun SearchUiState.discoveryAvailabilityAction(generation: Long, surface: ProfileActionSurface = ProfileActionSurface.GRID) =
-    DiscoveryAvailabilityAction(response?.searchRunId, if (response == null) SearchDraft.from(this) else null, generation, surface)
-
-internal fun discoveryAvailabilityMatches(
-    discovery: DiscoverUiState, search: SearchUiState, action: DiscoveryAvailabilityAction,
-): Boolean =
-    action.surface in setOf(ProfileActionSurface.GRID, ProfileActionSurface.MAP) &&
-        discovery.actionSurface == action.surface &&
-        discovery.activeRunId == action.runId &&
-        search.discoveryAvailabilityAction(discovery.actionGeneration, action.surface) == action &&
-        !discovery.loading && !discovery.busy && search.defaultReady && !search.defaultSaving && !search.loading && !search.actionBusy && !search.profileOpen
-
-internal data class SearchResultOpenAction(
-    val card: DiscoveryCard,
-    val runId: Long,
-    val generation: Long,
-)
-
-internal fun searchResultOpenMatches(
-    search: SearchUiState, discovery: DiscoverUiState, action: SearchResultOpenAction,
-): Boolean =
-    discovery.actionSurface == ProfileActionSurface.SEARCH &&
-        discovery.actionGeneration == action.generation &&
-        !discovery.busy && !discovery.loading && !search.loading && !search.actionBusy && !search.profileOpen &&
-        !search.activeProjectionPending && search.activeProjectionError == null &&
-        search.response?.searchRunId == action.runId &&
-        search.activeCards.any { it == action.card }
 
 // The native projection resolves criteria from the persisted run or saved result, never the draft.
 sealed interface ProfileMatchContext {
@@ -219,15 +137,6 @@ internal fun SearchRequest.withAvailabilityMode(mode: AvailabilityMode): SearchR
 internal fun SearchUiState.headerAvailability(): AvailabilityMode =
     response?.query?.let { availabilityMode(decodeSelectedFilters(it.filtersJson)) }
         ?: availabilityMode(selectedFilters)
-
-/** Main-thread generation; invalidate before cancellation or replacement. */
-internal class RequestGeneration {
-    var value: Long = 0L
-        private set
-
-    fun invalidate() { value++ }
-    fun isCurrent(ticket: Long): Boolean = ticket == value
-}
 
 internal suspend fun refreshSearchFilters(
     state: MutableStateFlow<SearchUiState>,
@@ -333,33 +242,6 @@ internal fun searchCountLabel(
     else "Quellzahl unbekannt"
 }
 
-/** Main-thread only; cancellation revokes delivery, not native ownership before drain. */
-internal class DrainingOperation<T> {
-    private var next = 0L
-    private var active: Pair<Long, T>? = null
-    private var cancelled = false
-    val occupied get() = active != null
-    fun start(control: T): Long? {
-        if (occupied) return null
-        val ticket = ++next
-        active = ticket to control
-        cancelled = false
-        return ticket
-    }
-    fun accepts(ticket: Long) = active?.first == ticket && !cancelled
-    fun cancel(signal: (T) -> Unit) {
-        val owner = active ?: return
-        if (!cancelled) {
-            cancelled = true
-            signal(owner.second)
-        }
-    }
-    fun finish(ticket: Long): Boolean {
-        if (active?.first != ticket) return false
-        active = null
-        return true
-    }
-}
 
 internal data class DetailRetryAction(
     val session: Long,
