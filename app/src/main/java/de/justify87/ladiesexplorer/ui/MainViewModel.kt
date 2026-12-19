@@ -788,7 +788,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     internal fun refreshRenderedSavedPeople() = refreshDiscovery()
-    }
 
     private suspend fun projectDiscovery(epoch: Long): Boolean {
         val result = discoveryPublisher.project(epoch)
