@@ -26,12 +26,14 @@ import de.justify87.ladiesexplorer.core.CoreStore
 import de.justify87.ladiesexplorer.core.RustImageNetworkClient
 import de.justify87.ladiesexplorer.ui.GalleryVideoFiles
 import de.justify87.ladiesexplorer.ui.HomeRepository
+import de.justify87.ladiesexplorer.ui.DiscoveryRepository
 import java.util.concurrent.atomic.AtomicLong
 
 class LadiesApplication : Application(), SingletonImageLoader.Factory {
     val coreStore: CoreStore by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { CoreStore(this) }
     internal val galleryVideoFiles by lazy { GalleryVideoFiles(coreStore) }
     internal val homeRepository by lazy { HomeRepository(coreStore) }
+    internal val discoveryRepository by lazy { DiscoveryRepository(coreStore) }
     private val imageRequestIds = AtomicLong()
 
     @OptIn(ExperimentalCoilApi::class)

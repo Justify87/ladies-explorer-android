@@ -122,11 +122,10 @@ data class SearchUiState(
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val core = (app as LadiesApplication).coreStore
     private val home = (app as LadiesApplication).homeRepository
-    private val _discoverState = MutableStateFlow(DiscoverUiState(
-        replayLikes = core.replayLikes(), globalVisibility = core.globalResultVisibility(),
-    ))
+    private val discovery = (app as LadiesApplication).discoveryRepository.also { it.reset() }
+    private val _discoverState = discovery.discover
     val discoverState: StateFlow<DiscoverUiState> = _discoverState
-    private val _searchUiState = MutableStateFlow(SearchUiState(defaultReady = false))
+    private val _searchUiState = discovery.search
     private var defaultSearchDraft = SearchDraft()
     val searchUiState: StateFlow<SearchUiState> = _searchUiState
     private val _profileNotes = MutableStateFlow<Map<Long, NoteEditorState>>(emptyMap())
