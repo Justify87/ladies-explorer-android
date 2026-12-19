@@ -487,7 +487,7 @@ class SearchRunStateTest {
         }
         for (target in listOf(Preference.LIKE, Preference.DISLIKE)) {
             val result = writeAndProject(
-                write = { write(old.listingId, old.personId, Preference.NONE, target) },
+                write = { write(old.listingId, Preference.NONE, target) },
                 project = project,
             )
             assertEquals(DiscoveryMutationOutcome.Success, result)
@@ -503,7 +503,7 @@ class SearchRunStateTest {
             assertEquals(step, swipe.last)
         }
         val failed = writeAndProject(
-            write = { write(old.listingId, old.personId + 1, Preference.NONE, Preference.LIKE) },
+            write = { write(old.listingId, Preference.LIKE, Preference.LIKE) },
             project = project,
         )
         assertTrue(failed is DiscoveryMutationOutcome.WriteFailed)
