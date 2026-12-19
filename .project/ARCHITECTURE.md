@@ -10,7 +10,7 @@ Die App ist eine eigenständige lokale Android-Anwendung mit einer APK. Kotlin/C
 - Fachlicher Commit, UI-Admission und tatsächliches Ende einer nativen Operation sind getrennt.
 - Keine zweite fachliche Queue, Datenbank, Profilimplementierung oder Quellen-HTTP-Schicht. Generierte Bindings nicht manuell ändern; Integritäts- und Fachverträge erhalten.
 
-**Refaktorierbarer Ist-Stand:** Die folgenden Komponenten, Klassen und Datenflüsse beschreiben die gegenwärtige Implementierung, keine erzwungene ViewModel-/Gradle-Modularisierung. Verbindliche Grenzen bleiben unverändert. Umgang mit Änderungen: [AGENTS](../AGENTS.md#architektur--und-designvertrag); fachliches Soll: [PRODUCT](PRODUCT.md); UI-/UX-Soll: [DESIGN](DESIGN.md).
+**Refaktorierbarer Ist-Stand:** Die folgenden Komponenten, Klassen und Datenflüsse beschreiben die gegenwärtige Implementierung, keine erzwungene ViewModel-/Gradle-Modularisierung. Verbindliche Grenzen bleiben unverändert. Umgang mit Änderungen: [AGENTS](../AGENTS.md#architektur--und-designvertrag); fachliches Soll: [PRODUCT](PRODUCT.md); UI-/UX-Soll: [DESIGN](../DESIGN.md).
 
 ## Systemübersicht
 
@@ -41,7 +41,7 @@ Externe Intents ── Dialer / WhatsApp / Originalprofil
 | Persistenz | `schema.rs` verwaltet natives Schema und interne Schemaentwicklung. |
 | Diagnose | `diagnostics.rs`, `http_capture.rs`, `DiagnosticEventQueue`, CoreStore und Diagnoseprovider. |
 
-Codepfade: [Android](../app/src/main/java/de/justify87/ladiesexplorer), [Rust](../rust/ladies-core/src). Herkunft und Lizenzen: [NOTICE](../NOTICE). UI/UX: [DESIGN](DESIGN.md); Anforderungen: [PRODUCT](PRODUCT.md). Offene Aufgaben: ausschließlich [ROADMAP](ROADMAP.md). Abgeschlossene Arbeiten und Prüfbelege verbleiben in Git und den zugehörigen PRs.
+Codepfade: [Android](../app/src/main/java/de/justify87/ladiesexplorer), [Rust](../rust/ladies-core/src). Herkunft und Lizenzen: [NOTICE](../NOTICE). UI/UX: [DESIGN](../DESIGN.md); Anforderungen: [PRODUCT](PRODUCT.md). Offene Aufgaben: ausschließlich [ROADMAP](ROADMAP.md). Abgeschlossene Arbeiten und Prüfbelege verbleiben in Git und den zugehörigen PRs.
 
 ## Domäne und Persistenz
 
@@ -176,7 +176,7 @@ Alle app-internen HTTP(S)-Anfragen an ladies.de, APIs, Subdomains und zugehörig
 - Swipe: aktuelles plus höchstens fünf Folgeprofile ohne zusätzliche Archivierung; Current-/Prefetch-Vertrag unten. Explizite Profilaktualisierung bindet den vollständigen gerenderten Profil-Token einschließlich Revision und prüft ihn unmittelbar vor Aufnahme in den vorhandenen priorisierten Profilread erneut; überholte Anforderungen verfallen ohne zusätzlichen Quellenabruf. Standalone verwendet bei expliziter Aktualisierung den bestehenden Quellen-/Archivpfad innerhalb derselben Profil-Session; veraltete Tokens, laufende Reads und Archivierung sperren die erneute Aktion. Deckaktualisierung und Reset bleiben getrennte Operationen.
 
 **Oberfläche und sichtbarkeitsgebundene Reads:**
-- `ProfileShell`/`ProfileFlow` teilen Profiloberfläche, erhalten separate Navigations-/Operationskontexte. [DESIGN](DESIGN.md#profile-und-medien) bestimmt sichtbare Inhalte.
+- `ProfileShell`/`ProfileFlow` teilen Profiloberfläche, erhalten separate Navigations-/Operationskontexte. [DESIGN](../DESIGN.md#profile-und-medien) bestimmt sichtbare Inhalte.
 - `ProfileShell` misst im Swipe die Root-Navigation und die vollständige Discover-Kontextzeile einschließlich Abstand unabhängig von deren Platzierung. `ProfileHeroLayout` verwendet das daraus berechnete Hero-Body-Budget auch im Lesezustand. Der Hero füllt bei ausreichendem Platz den verbleibenden Viewport ohne künstlichen Detail-Peek. Die erste sichtbare Lazy-Zeile bestimmt den Lesezustand; die Root-Navigation wird dann nicht platziert und die Rail erhält ein kompaktes Budget. Zusätzliche Body-Höhe wird am Listenende gepuffert, damit die veränderte Viewportgröße den Anker nicht zurück in den Hero drückt. Die Medienvorbereitung erhält die vom Hero-Budget abgeleiteten Pixelmaße auch bei Restore außerhalb der Galerie. `ProfileFlow` setzt gemeinsame Kontakte und einen kompakten Identitätskopf nach der Galerie; Anzeigenanzahl aus der zugehörigen `PersonSummary` und optionale gültige Veröffentlichungsangabe aus dem Listing-Snapshot haben dort ihren primären Darstellungsort. Die UI formatiert belegte ISO-Datums-/Zeitwerte kompakt mit erhaltenem Quelloffset, ohne eine fehlende Zeitzone zu ergänzen; ungültige Werte bleiben ohne sichtbaren Zeitpunkt. Positive native Neuigkeits- und Videomerkmale stehen im selben Identitätskopf; fehlende positive Evidenz wird nicht als negativer Quellenstatus interpretiert. Der Quellenstatus ist keine Live-Verfügbarkeit. Beide Profilheader übernehmen die Identität, wenn der erste sichtbare Schlüssel hinter Galerie, Kontakten und Identitätszeile liegt. Swipe zeigt bei zu wenig Platz die Decision Rail inline im Scrollfluss. `ProfileShell` führt Statushinweise in beiden Kontexten über den Header und einen gemeinsamen Dialog mit eindeutig zugeordneten, kontextgebundenen Aktionen; Status-/Busy-Wechsel ändern weder Body-Budget noch Medienviewport.
 - Die Detailidentität verwendet Stadt und PLZ aus der aktiven, demselben Listing zugeordneten Snapshot-Projektion. `parse_profile` akzeptiert versteckte Ortsmetadaten nur im Adresskontext; historische Rohwerte bleiben erhalten, werden aber nicht als sichtbare Ortsangabe projiziert. Keine zusätzliche Ortsauflösung oder Fremd-Owner-Fallbacks.
 - Kontaktziele werden aus der Snapshot-Telefonnummer gemeinsam syntaktisch validiert und normalisiert. Der explizite Tap prüft den gültigen Profil-Token und Busy-Zustand; Dialer und WhatsApp verwenden ausschließlich die abgeleiteten Ziele.
@@ -199,7 +199,7 @@ Alle app-internen HTTP(S)-Anfragen an ladies.de, APIs, Subdomains und zugehörig
 ### Gesten, Präsentation und Undo
 
 **Gesten-Admission:**
-- `PhotoGestureResolver` klassifiziert denselben Hero- bzw. Grid-Karten-Pointer-Stream anhand Android-Touch-Slop, gemessener Grenzen und dominanter Achse; [Schwellen/Interaktion](DESIGN.md#gesten-und-präsentation).
+- `PhotoGestureResolver` klassifiziert denselben Hero- bzw. Grid-Karten-Pointer-Stream anhand Android-Touch-Slop, gemessener Grenzen und dominanter Achse; [Schwellen/Interaktion](../DESIGN.md#gesten-und-präsentation).
 - Native Clickables besitzen Galerie-Taps, Fokus und Semantik; interaktive Kindziele haben Vorrang. Die gemessene Favoritenfläche ist als vorderstes natives Kind exklusiv; seitliche Galerieziele bleiben außerhalb dieser Fläche vollständig wirksam; Video-Fit verwendet die native Display-Aspect-Ratio. Horizontaler Lock übernimmt den Stream; vertikales Scrollen bleibt bei der LazyColumn.
 - Mehrfinger, Fokus-/Geometrie-/Kontextwechsel, Pause, Back, Cancel oder widerrufene Touch-Intention verhindern den Commit.
 - `ProfileTouchGate` widerruft gesamten Touch-Stream bis zum letzten Up; Semantik-/Tastaturaktionen bleiben nativ. Standalone: Galerie-Taps ohne Swipe-Entscheidung.

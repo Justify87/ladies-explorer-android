@@ -1,6 +1,6 @@
 # Produkt und Funktionen
 
-Maßgeblicher fachlicher Soll-Vertrag der eigenständigen lokalen Android-App. Technik: [ARCHITECTURE](ARCHITECTURE.md); UI/UX: [DESIGN](DESIGN.md); offene Umsetzung: [ROADMAP](ROADMAP.md). Abweichungen vom Soll sind keine stillschweigenden Produktentscheidungen.
+Maßgeblicher fachlicher Soll-Vertrag der eigenständigen lokalen Android-App. Technik: [ARCHITECTURE](ARCHITECTURE.md); UI/UX: [DESIGN](../DESIGN.md); offene Umsetzung: [ROADMAP](ROADMAP.md). Abweichungen vom Soll sind keine stillschweigenden Produktentscheidungen.
 
 ## Produktziel und Grenzen
 
@@ -49,9 +49,9 @@ Maßgeblicher fachlicher Soll-Vertrag der eigenständigen lokalen Android-App. T
 
 - Swipe, Grid und Karte sind drei Ansichten **derselben ausgeführten Ergebnismenge** mit gemeinsamen Filtern, Listing-/Personenidentitäten, Präferenzen und Favoriten. Den neutralen, sichtbar lokalen Startbestand nicht mit einem aktiven Lauf vermischen; auch er besitzt eine gemeinsame Mitgliedschaft unabhängig vom Swipe-Fortschritt.
 - Eindeutige Inserate und stabile Reihenfolge; Moduswechsel startet keine neue Suche und erhält die gültige Position.
-- Like/Dislike und Favorit sind unabhängig. Der Swipe-Hero bietet die unabhängige Favoritenaktion, die Präferenz über Rail oder Geste; erst die bestätigte Entscheidung erlaubt Weitergehen. Sichtbare Anordnung und Medienpräsentation bestimmt [DESIGN](DESIGN.md#profile-und-medien).
+- Like/Dislike und Favorit sind unabhängig. Der Swipe-Hero bietet die unabhängige Favoritenaktion, die Präferenz über Rail oder Geste; erst die bestätigte Entscheidung erlaubt Weitergehen. Sichtbare Anordnung und Medienpräsentation bestimmt [DESIGN](../DESIGN.md#profile-und-medien).
 - Später bleibt sessionlokal.
-- Undo stellt den vorherigen **vollständigen** Präferenzzustand und den gültigen Deckschritt wieder her; Präsentationswiederherstellung siehe [DESIGN](DESIGN.md#gesten-und-präsentation).
+- Undo stellt den vorherigen **vollständigen** Präferenzzustand und den gültigen Deckschritt wieder her; Präsentationswiederherstellung siehe [DESIGN](../DESIGN.md#gesten-und-präsentation).
 - Reset/Replay starten Traversierung neu, ohne persistierte Entscheidungen zu löschen.
 - Standalone-Präferenz, Neutral-Rücksetzung und Favorit erzeugen keine Deck-Visits.
 - Grid erlaubt Like/Dislike ohne Profilöffnung durch horizontale Geste und zugängliche nicht-gestische Aktionen einschließlich Neutral-Rücksetzung. Die bestätigte Präferenz wird gemeinsam projiziert; kein exklusives Grid-Ausblenden. Der letzte gültige Grid-Commit ist innerhalb des aktuellen Grid-Kontexts per erwartungsgeprüftem Undo rückgängig zu machen, ohne Deck-Visit. Bei Writefehler bleibt der fachliche Zustand unverändert; bei Readfehler gilt der bestehende Recovery-Vertrag.
@@ -63,7 +63,7 @@ Maßgeblicher fachlicher Soll-Vertrag der eigenständigen lokalen Android-App. T
 - Alle tatsächlich vorhandenen Informationen bleiben erreichbar; fehlende optionale Angaben nicht erfinden oder als leere Erklärung wiederholen. Quellgruppen und ihre Werte bleiben zusammen.
 - Der gemeinsame Profilabschnitt zur Filterübereinstimmung verwendet ausschließlich den beim Öffnen gültigen ausgeführten Run oder den zugehörigen gültigen gespeicherten Ergebnisbestand, niemals den Entwurf oder einen zufällig anderen Run. Ohne gültige Mitgliedschaft und Owner-/Snapshot-Zuordnung keine Match-Anzeige. Belegte passende, nicht passende und unbekannte Werte bleiben unterscheidbar; Alternativen derselben Filtergruppe bilden ein Kriterium, unbekannte Evidenz zählt nicht als Treffer. Eingeschränkte Alters-/Größenbereiche und wirksame lokale Sichtbarkeitsregeln zählen wie die ausgewählten Quellfilter. Der Suchumkreis ist keine belegte Einzelentfernung; ohne solche Evidenz bleibt die Entfernung unbekannt. Kein künstlicher Score.
 - Galerie in Quellreihenfolge. Lokale archivierte Medien zuerst, dann Remote-Fallback; bei Fehler Platzhalter.
-- Reine Anzeige verändert weder Archiv noch Datenbestand. Eingebettete Videos und Darstellungsmodi nach [DESIGN](DESIGN.md#profile-und-medien).
+- Reine Anzeige verändert weder Archiv noch Datenbestand. Eingebettete Videos und Darstellungsmodi nach [DESIGN](../DESIGN.md#profile-und-medien).
 - Verknüpfte Anzeigen verwenden externe Original-URLs. Telefon und WhatsApp sind unmittelbar nach der Galerie nur bei gültiger, dem sichtbaren Profil zugeordneter Telefonnummer zugänglich. Telefon, WhatsApp und Originalprofil nur durch ausdrückliche Nutzerhandlung; keine automatischen Aktionen.
 - Der Detailort stammt aus Stadt und gegebenenfalls PLZ des aktiven Listing-Snapshots. Versteckte Orts-Rohwerte bleiben technische Evidenz, keine zusätzliche sichtbare Ortsangabe. Fehlende Angaben nicht durch andere Personen, Inserate oder unbelegte Ortswerte ersetzen.
 - Neu/bekannt, Video und Aktivität nur anhand von Evidenz. Vergleich ausdrücklich auslösen; keine künstlichen Scores oder Datenfelder für Mockups.
@@ -163,7 +163,7 @@ P-/X-IDs bleiben für laufende Arbeiten auffindbar, keine neue Nummerierungspfli
 
 | IDs | Zuständiger Vertrag |
 | --- | --- |
-| P01 P02 P03 P07 P15 P19 P21 P24 P27 P28 P34 P40 P46 P47 P48 P50 | [DESIGN](DESIGN.md): Shell, Navigation, Profile, Grid, Gesten, Accessibility |
+| P01 P02 P03 P07 P15 P19 P21 P24 P27 P28 P34 P40 P46 P47 P48 P50 | [DESIGN](../DESIGN.md): Shell, Navigation, Profile, Grid, Gesten, Accessibility |
 | P05 P06 P08 P09 P10 P11 P12 P13 P14 | [Suche und Filter](#suche-und-filter) |
 | P20 P22 P25 P26 P49 | [Entdecken und Entscheidungen](#entdecken-und-entscheidungen); P49 auch DESIGN |
 | P16 P17 P18 P29 P32 P45 | [Profile, Medien und Kontakte](#profile-medien-und-kontakte); Identität/Historie unten |
@@ -178,4 +178,4 @@ P-/X-IDs bleiben für laufende Arbeiten auffindbar, keine neue Nummerierungspfli
 | X05 | [Personen, Identität und Historie](#personen-identität-und-historie) |
 | X09 | [Profile, Medien und Kontakte](#profile-medien-und-kontakte) |
 | X10 | [Suche und Filter](#suche-und-filter) |
-| X11 | [DESIGN](DESIGN.md) |
+| X11 | [DESIGN](../DESIGN.md) |

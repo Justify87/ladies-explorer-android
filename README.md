@@ -4,19 +4,19 @@ Native, lokal genutzte Android-App mit Kotlin, Jetpack Compose / Material 3 Expr
 
 ## Produkt
 
-Entdecken, Suche, Profile, Medien, Personen, gespeicherte Suchen, Karte und lokale Diagnose. Verbindlicher Funktionsumfang und Grenzen: [PRODUCT.md](docs/PRODUCT.md). Offene Aufgaben, Reihenfolge und Abnahmekriterien stehen im [Arbeitsregister](docs/ROADMAP.md); abgeschlossene Arbeiten und Prüfbelege in Git und den zugehörigen PRs.
+Entdecken, Suche, Profile, Medien, Personen, gespeicherte Suchen, Karte und lokale Diagnose. Verbindlicher Funktionsumfang und Grenzen: [PRODUCT.md](.project/PRODUCT.md). Offene Aufgaben, Reihenfolge und Abnahmekriterien stehen im [Arbeitsregister](.project/ROADMAP.md); abgeschlossene Arbeiten und Prüfbelege in Git und den zugehörigen PRs.
 
 ## Aktive Weiterentwicklung
 
-Den nächsten ausführbaren Schritt dem [Arbeitsregister](docs/ROADMAP.md) entnehmen. Einstieg für Agenten: [AGENTS.md](AGENTS.md).
+Den nächsten ausführbaren Schritt dem [Arbeitsregister](.project/ROADMAP.md) entnehmen. Einstieg für Agenten: [AGENTS.md](AGENTS.md).
 
 ## Designreferenz
 
-[Design Reference v3](design-referenz/README.md) ist die offline nutzbare, synthetische HTML/CSS-Illustration der ursprünglichen visuellen Richtung. Sie ist kein aktuelles Soll; insbesondere native Pure-Flächen, Formen und Interaktionshierarchie richten sich nach dem weiterentwickelten Designvertrag. Verbindliches UI-/UX-Soll: [DESIGN](docs/DESIGN.md); technischer Ist-Stand: [ARCHITECTURE](docs/ARCHITECTURE.md); offene Aufgaben: [ROADMAP](docs/ROADMAP.md). Die Referenz ist keine WebView-App und führt keine echten Quellenzugriffe aus.
+[Design Reference v3](design-referenz/README.md) ist die offline nutzbare, synthetische HTML/CSS-Illustration der ursprünglichen visuellen Richtung. Sie ist kein aktuelles Soll; insbesondere native Pure-Flächen, Formen und Interaktionshierarchie richten sich nach dem weiterentwickelten Designvertrag. Verbindliches UI-/UX-Soll: [DESIGN](DESIGN.md); technischer Ist-Stand: [ARCHITECTURE](.project/ARCHITECTURE.md); offene Aufgaben: [ROADMAP](.project/ROADMAP.md). Die Referenz ist keine WebView-App und führt keine echten Quellenzugriffe aus.
 
 ## Architektur
 
-Technische Architektur und Grenzen: [ARCHITECTURE.md](docs/ARCHITECTURE.md). Gradle baut die native Bibliothek und Bindings für das APK.
+Technische Architektur und Grenzen: [ARCHITECTURE.md](.project/ARCHITECTURE.md). Gradle baut die native Bibliothek und Bindings für das APK.
 
 ## Build und Installation
 
@@ -101,9 +101,9 @@ python3 tools/check_architecture.py
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug -Pladies.abis=arm64-v8a --stacktrace --continue --profile
 ```
 
-Die CI prüft die in [ARCHITECTURE.md](docs/ARCHITECTURE.md#automatisierte-architekturverträge) beschriebenen Architekturverträge im bestehenden Core-Job und am tatsächlich erzeugten ARM64-Debug-APK vor dem Upload. Lokal nach dem Build: `python3 tools/check_architecture.py --apk app/build/outputs/apk/debug/app-debug.apk --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" --aapt2 /pfad/zum/sdk/build-tools/version/aapt2`. Prüfgrenzen und konkrete Regeln stehen im verlinkten Architekturvertrag.
+Die CI prüft die in [ARCHITECTURE.md](.project/ARCHITECTURE.md#automatisierte-architekturverträge) beschriebenen Architekturverträge im bestehenden Core-Job und am tatsächlich erzeugten ARM64-Debug-APK vor dem Upload. Lokal nach dem Build: `python3 tools/check_architecture.py --apk app/build/outputs/apk/debug/app-debug.apk --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" --aapt2 /pfad/zum/sdk/build-tools/version/aapt2`. Prüfgrenzen und konkrete Regeln stehen im verlinkten Architekturvertrag.
 
-Eine grüne CI beweist keine funktionierende reale Website-Suche oder native Geräte-UX. Geräteprüfaufgaben werden nach der [Merge-Regel](docs/ROADMAP.md#pflege) abgeschlossen; nach Installation unter Einstellungen Datenbankstatus (Schema v3) kontrollieren.
+Eine grüne CI beweist keine funktionierende reale Website-Suche oder native Geräte-UX. Geräteprüfaufgaben werden nach der [Merge-Regel](.project/ROADMAP.md#pflege) abgeschlossen; nach Installation unter Einstellungen Datenbankstatus (Schema v3) kontrollieren.
 
 ## Lokale Diagnose
 
@@ -121,20 +121,20 @@ python3 tools/m05-reference.py /tmp/m05-reference --clock 2026-11-18T12:00:00+00
 (cd rust && M05_REFERENCE_DB=/tmp/m05-reference/ladies.sqlite cargo test --workspace --locked m05_native_reference_fixture -- --ignored)
 ```
 
-Acht künstliche Personen, neun Inserate, 18 Snapshots, Präferenz-/Favorit-Kombinationen, geometrische Medien, example.invalid; `scenarios.json` enthält stabile IDs und Szenarien. Aktuelle Watchlist: Uhrzeit weglassen. Der opt-in-Rust-Test öffnet diese native Datenbank und prüft Schema, Medienpfad, Präferenz, Notiz, Snapshot-Anzahl und Fremdschlüssel, keine Geräte-UI. Zielverzeichnis neu, keine echten Daten überschreiben; ausschließlich Testdaten. Spezifische Regressionsverträge: [ARCHITECTURE](docs/ARCHITECTURE.md#automatisierte-architekturverträge), visuelle Prüfung: [DESIGN](docs/DESIGN.md#prüfung-und-gestaltungsspielraum).
+Acht künstliche Personen, neun Inserate, 18 Snapshots, Präferenz-/Favorit-Kombinationen, geometrische Medien, example.invalid; `scenarios.json` enthält stabile IDs und Szenarien. Aktuelle Watchlist: Uhrzeit weglassen. Der opt-in-Rust-Test öffnet diese native Datenbank und prüft Schema, Medienpfad, Präferenz, Notiz, Snapshot-Anzahl und Fremdschlüssel, keine Geräte-UI. Zielverzeichnis neu, keine echten Daten überschreiben; ausschließlich Testdaten. Spezifische Regressionsverträge: [ARCHITECTURE](.project/ARCHITECTURE.md#automatisierte-architekturverträge), visuelle Prüfung: [DESIGN](DESIGN.md#prüfung-und-gestaltungsspielraum).
 
 ## Dokumentation
 
 | Dokument | Zuständigkeit |
 | --- | --- |
-| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Native Architektur, SQLite, Identität, Historie, Medien, UI-Datenflüsse |
-| [ROADMAP.md](docs/ROADMAP.md) | Einziges Register offener Aufgaben |
-| [DESIGN.md](docs/DESIGN.md) | Übergreifender UI-/UX- und Designvertrag |
-| [PRODUCT.md](docs/PRODUCT.md) | Produkt, Features, fachliches Soll und Grenzen |
+| [ARCHITECTURE.md](.project/ARCHITECTURE.md) | Native Architektur, SQLite, Identität, Historie, Medien, UI-Datenflüsse |
+| [ROADMAP.md](.project/ROADMAP.md) | Einziges Register offener Aufgaben |
+| [DESIGN.md](DESIGN.md) | Übergreifender UI-/UX- und Designvertrag |
+| [PRODUCT.md](.project/PRODUCT.md) | Produkt, Features, fachliches Soll und Grenzen |
 | [AGENTS.md](AGENTS.md) | Ausführungs-Harness für Agenten |
 
 Bei fachlichen Änderungen die zuständige Dokumentation im selben PR aktualisieren. Historische Meilensteinberichte sind über Git verfügbar. Keine zusätzlichen parallelen Spezifikationen.
 
 ## Lizenz
 
-Apache-2.0; [LICENSE](LICENSE), [NOTICE](NOTICE). Attribution und native Weiterverteilungspflichten siehe NOTICE; etwaige offene Lizenzklärungen stehen im [Arbeitsregister](docs/ROADMAP.md).
+Apache-2.0; [LICENSE](LICENSE), [NOTICE](NOTICE). Attribution und native Weiterverteilungspflichten siehe NOTICE; etwaige offene Lizenzklärungen stehen im [Arbeitsregister](.project/ROADMAP.md).
