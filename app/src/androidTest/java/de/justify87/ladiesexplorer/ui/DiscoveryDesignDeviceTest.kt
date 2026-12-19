@@ -47,7 +47,7 @@ class DiscoveryDesignDeviceTest {
                     listingNew = false, hasVideo = false, age = null),
                 PersonSummary(1, Preference.NONE, false, 1u),
                 listOf(medium), emptyList(), emptyList()), true)
-            val notes = NoteEditorActions({ _, _ -> }, { _, _ -> }, { _, _, _ -> }, { _, _ -> }, { _, _ -> })
+            val notes = NoteEditorActions({ _, _ -> }, { _, _, _ -> })
             val reads = ProfilePanelReads({ _, _ -> ProfileFacts(emptyList(), emptyList(), emptyList(), emptyList(), emptyList()) },
                 { PersonDetail(emptyList(), 0u, 0u, 0u, 0u) }, { _, _, _ -> emptyList() })
             var model by mutableStateOf(fixture(true))

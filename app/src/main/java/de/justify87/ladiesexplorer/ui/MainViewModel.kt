@@ -152,7 +152,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _profileNotes = MutableStateFlow<Map<Long, NoteEditorState>>(emptyMap())
     internal val profileNotes: StateFlow<Map<Long, NoteEditorState>> = _profileNotes
     private val noteReadTickets = NoteReadTickets()
-    internal val noteActions = NoteEditorActions(::loadProfileNote, ::editProfileNote, ::saveProfileNote, ::useStoredNote, ::keepNoteDraft)
+    internal val noteActions = NoteEditorActions(::loadProfileNote, ::editProfileNote)
     internal val encounters: EncounterEditor = EncounterEditor(
         ::isProfileContextCurrent, core::encounters, ::submitEncounter, { !hasProfileEditor },
     )
@@ -1173,40 +1173,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun editProfileNote(personId: Long, text: String) {
-        if (_discoverState.value.busy || _profileNotes.value[personId]?.canEdit() != true) return
+    private val noteSaves = mutableMapOf<Long, Job>()
+    private val NOTE_AUTOSAVE_MS = 800L
+
+    /** Debounced autosave; a newer input replaces the pending write and survives closing the profile. */
+    private fun editProfileNote(listingId: Long, personId: Long, text: String) {
+        if (_profileNotes.value[personId]?.canEdit() != true) return
         updateNote(personId) { it.copy(draft = it.draft?.edit(text), error = null) }
+        noteSaves[personId]?.cancel()
+        noteSaves[personId] = viewModelScope.launch {
+            delay(NOTE_AUTOSAVE_MS)
+            saveProfileNote(listingId, personId)
+        }
     }
 
-    private fun useStoredNote(personId: Long, draft: NoteDraft) {
-        if (_discoverState.value.busy || _profileNotes.value[personId]?.canDiscard(draft) != true) return
-        updateNote(personId) { it.copy(draft = draft.useStored(), error = if (it.readError) it.error else null) }
-    }
-
-    private fun keepNoteDraft(personId: Long, draft: NoteDraft) {
-        if (_discoverState.value.busy || _profileNotes.value[personId]?.canKeep(draft) != true) return
-        updateNote(personId) { it.copy(draft = draft.keepDraft(), error = null) }
-    }
-
-    private fun saveProfileNote(listingId: Long, personId: Long, draft: NoteDraft) {
-        if (_discoverState.value.busy || _profileNotes.value[personId]?.canSave(draft) != true) return
-        val note = draft.text.takeUnless { it.isBlank() }
+    private suspend fun saveProfileNote(listingId: Long, personId: Long) {
+        val text = _profileNotes.value[personId]?.draft?.text ?: return
+        val note = text.takeUnless { it.isBlank() }
         noteReadTickets.invalidate(personId)
-        updateNote(personId) { it.copy(error = null) }
-        mutateDiscovery("Notiz konnte nicht gespeichert werden", write = {
-            try {
-                core.savePersonNote(listingId, personId, note)
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (failure: Exception) {
-                loadProfileNote(listingId, personId)
-                throw failure
+        try {
+            withContext(NonCancellable) { core.savePersonNote(listingId, personId, note) }
+            updateNote(personId) { it.copy(draft = it.draft?.copy(saved = note), error = null) }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (failure: Exception) {
+            updateNote(personId) {
+                it.copy(error = "Notiz konnte nicht gespeichert werden: ${failure.message.orEmpty()}")
             }
-        }, afterWrite = {
-            updateNote(personId) { it.committed(note) }
-        }, onFailure = { message ->
-            updateNote(personId) { it.copy(error = message) }
-        })
+        }
     }
 
     internal fun openGridProfile(card: DiscoveryCard): Boolean = openDiscoverySwipe(card.listingId, card.personId)
