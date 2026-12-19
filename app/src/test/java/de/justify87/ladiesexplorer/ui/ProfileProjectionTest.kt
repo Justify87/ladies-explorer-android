@@ -194,6 +194,7 @@ class ProfileProjectionTest {
     }
 
     @Test(timeout = 15_000) fun committedNeutralResetReprojectsWithoutVisitEvenIfFeedReadFails() = runBlocking {
+        val state = DiscoverUiState(cards = listOf(fixtureCard(4L, 1L)), loading = false)
         val deck = SwipeSession()
         var native = Preference.LIKE
         var writes = 0
