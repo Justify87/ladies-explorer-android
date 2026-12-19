@@ -427,7 +427,7 @@ fn range_match(
     )
 }
 
-fn local_matches(basis: &MatchBasis, preference: &str) -> Vec<FilterMatchGroup> {
+fn local_matches(basis: &MatchBasis) -> Vec<FilterMatchGroup> {
     let local = &basis.local;
     let mut groups = Vec::new();
     let mut add = |key: &str, label: &str, rule: LocalVisibility, known: bool| {
@@ -436,7 +436,6 @@ fn local_matches(basis: &MatchBasis, preference: &str) -> Vec<FilterMatchGroup> 
                 basis.video.unwrap_or(false),
                 basis.photo.unwrap_or(false),
                 basis.ai.unwrap_or(false),
-                preference,
             )
         });
         groups.push(single_match(key, label.into(), result));
@@ -461,28 +460,6 @@ fn local_matches(basis: &MatchBasis, preference: &str) -> Vec<FilterMatchGroup> 
                 ..Default::default()
             },
             basis.photo.is_some(),
-        );
-    }
-    if local.hide_likes {
-        add(
-            "local_likes",
-            "Likes ausblenden",
-            LocalVisibility {
-                hide_likes: true,
-                ..Default::default()
-            },
-            true,
-        );
-    }
-    if local.hide_dislikes {
-        add(
-            "local_dislikes",
-            "Dislikes ausblenden",
-            LocalVisibility {
-                hide_dislikes: true,
-                ..Default::default()
-            },
-            true,
         );
     }
     if matches!(local.image_mode.as_str(), "AI" | "NATURAL") {
@@ -511,7 +488,6 @@ fn project_matches(
     services: &[ProfileField],
     opening_times: &[ProfileField],
     category: Option<&str>,
-    preference: &str,
 ) -> Result<Vec<FilterMatchGroup>, CoreError> {
     let query = &basis.query;
     let mut groups = Vec::new();
@@ -569,7 +545,7 @@ fn project_matches(
             groups.push(match_group(group, options));
         }
     }
-    groups.extend(local_matches(basis, preference));
+    groups.extend(local_matches(basis));
     Ok(groups)
 }
 
@@ -579,7 +555,7 @@ pub(crate) fn facts(
     context_json: &str,
 ) -> Result<ProfileFacts, CoreError> {
     let db = core.connection()?;
-    let (raw_traits, services, times, listing, owner, current, category, preference): (
+    let (raw_traits, services, times, listing, owner, current, category): (
         Option<String>,
         Option<String>,
         Option<String>,
@@ -587,12 +563,11 @@ pub(crate) fn facts(
         i64,
         Option<i64>,
         Option<String>,
-        String,
     ) = db.query_row(
         "SELECT s.traits_json,s.services_json,s.opening_times_json,s.listing_id,
-                    l.person_id,l.current_snapshot_id,s.category,u.preference
+                    l.person_id,l.current_snapshot_id,s.category
              FROM listing_snapshots s JOIN listings l USING(listing_id)
-             JOIN person_user_state u ON u.person_id=l.person_id WHERE s.snapshot_id=?1",
+             WHERE s.snapshot_id=?1",
         [snapshot_id],
         |r| {
             Ok((
@@ -603,7 +578,6 @@ pub(crate) fn facts(
                 r.get(4)?,
                 r.get(5)?,
                 r.get(6)?,
-                r.get(7)?,
             ))
         },
     )?;
@@ -619,7 +593,6 @@ pub(crate) fn facts(
                 &services,
                 &opening_times,
                 category.as_deref(),
-                &preference,
             )?,
             None => Vec::new(),
         }
@@ -1008,8 +981,7 @@ mod tests {
         let listing = core
             .add_listing(person, None, "LADIES".into(), "1".into(), None)
             .unwrap();
-        core.set_preference(person, Preference::Like).unwrap();
-        core.set_favorite(person, true).unwrap();
+        core.set_preference(person, Preference::Favorite).unwrap();
         save_note(&core, listing, person, Some("First".into())).unwrap();
         assert!(matches!(
             save_note(&core, listing, other, Some("Wrong".into())),
@@ -1026,7 +998,6 @@ mod tests {
         save_note(&core, listing, person, Some(" ".into())).unwrap();
         assert!(person_note(&core, listing, person).unwrap().is_none());
         let state = core.get_person(person).unwrap().unwrap();
-        assert!(state.favorite);
-        assert_eq!(state.preference, Preference::Like);
+        assert_eq!(state.preference, Preference::Favorite);
     }
 }

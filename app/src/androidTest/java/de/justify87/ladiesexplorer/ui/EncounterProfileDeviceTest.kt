@@ -14,33 +14,29 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 
-/** Exercise the actual shared lazy profile section in both rendered token contexts. */
+/** Exercise the actual shared lazy profile section in both theme contexts. */
 class EncounterProfileDeviceTest {
     @get:Rule val rule = createComposeRule()
 
-    @Test fun swipeContextUsesSharedEncounterEditor() = exercise(
-        SwipeActionToken(null, 1, 4, 1, 11, 1, Preference.NONE, false, emptyList()),
-    )
+    @Test fun swipeContextUsesSharedEncounterEditor() = exercise(dark = true)
 
-    @Test fun standaloneContextUsesSharedEncounterEditor() = exercise(
-        DetailIdentityToken(1, 4, 1, 11, 1, Preference.NONE, false, emptyList()),
-    )
+    @Test fun standaloneContextUsesSharedEncounterEditor() = exercise(dark = false)
 
-    private fun exercise(token: ProfileIdentityToken) {
+    private fun exercise(dark: Boolean) {
         val profile = ProfileResponse(
             listingId = 4, snapshotId = 11, name = "Fixture", city = "Fixture city", description = "", postalCode = null,
             phoneDisplay = null, publishedAt = null,
         )
         val model = ProfileReadModel(NativeProfileProjection(
             profile, ProfileIdentity(1, "ACTIVE", null, false, false, false, null),
-            PersonSummary(1, Preference.NONE, false, 1u),
+            PersonSummary(1, Preference.NONE, 1u),
             emptyList(), emptyList(), emptyList(),
         ), true)
         val rows = mutableListOf<Encounter>()
         var reads = 0
         var writes = 0
         lateinit var editor: EncounterEditor
-        editor = EncounterEditor({ it == token }, { listing, owner ->
+        editor = EncounterEditor({ it == model }, { listing, owner ->
             assertEquals(4L, listing)
             assertEquals(1L, owner)
             reads++
@@ -60,9 +56,9 @@ class EncounterProfileDeviceTest {
         var pxPerDp = 1f
         rule.setContent {
             pxPerDp = LocalDensity.current.density
-            MaterialTheme(colorScheme = if (token is SwipeActionToken) ladiesDarkColors else ladiesLightColors) {
-                ProfileFlow(rememberLazyListState(), model, "{}", token, false, emptyMap(), notes,
-                    { it == token && editor.edit == null }, { _, _ -> },
+            MaterialTheme(colorScheme = if (dark) ladiesDarkColors else ladiesLightColors) {
+                ProfileFlow(rememberLazyListState(), model, "{}", model, false, emptyMap(), notes,
+                    { it == model && editor.edit == null }, { _, _ -> },
                     modifier = Modifier.fillMaxSize().testTag("encounter-flow"),
                     panelReads = panelReads, encounters = editor) {
                     item("hero") { Text("Fixture") }

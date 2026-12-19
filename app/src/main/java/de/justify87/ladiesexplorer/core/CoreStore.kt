@@ -12,14 +12,6 @@ import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 
-/** Global result policy is independent of stored search definitions and replay. */
-data class GlobalResultVisibility(val hideLikes: Boolean = false, val hideDislikes: Boolean = false) {
-    fun effective(local: LocalVisibility): LocalVisibility = local.copy(
-        hideLikes = local.hideLikes || hideLikes,
-        hideDislikes = local.hideDislikes || hideDislikes,
-    )
-}
-
 /** Session correlation without exporting the source URL or local path. */
 internal fun mediaDiagnosticKey(value: String): String =
     MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
@@ -57,24 +49,25 @@ internal fun diagnosticFailure(failure: Throwable, includeMessage: Boolean = fal
     return "type=$causes frames=$frames" + if (reasons.isNotBlank()) " reason=$reasons" else ""
 }
 
+interface SearchSessionClient : AutoCloseable {
+    suspend fun fetchFirstPage(): SearchPageStep
+    suspend fun fetchNextPage(): SearchPageStep
+    suspend fun finishPartial(): SearchPageStep
+    override fun close() {}
+}
+
 class CoreStore(context: Context) {
     private val appFiles = context.filesDir
     private val preferences = context.getSharedPreferences("diagnostics", Context.MODE_PRIVATE)
     private val explorerPreferences = context.getSharedPreferences("explorer", Context.MODE_PRIVATE)
 
-    fun replayLikes(): Boolean = explorerPreferences.getBoolean("replay_likes", true)
-    fun setReplayLikes(value: Boolean) { explorerPreferences.edit().putBoolean("replay_likes", value).apply() }
+    fun discoveryVisibility(): DiscoveryVisibility =
+        explorerPreferences.getString("discovery_visibility", null)
+            ?.let { raw -> DiscoveryVisibility.entries.firstOrNull { it.name == raw } }
+            ?: DiscoveryVisibility.UNRATED
 
-    fun globalResultVisibility() = GlobalResultVisibility(
-        hideLikes = explorerPreferences.getBoolean("hide_search_likes", false),
-        hideDislikes = explorerPreferences.getBoolean("hide_search_dislikes", false),
-    )
-
-    fun setGlobalResultVisibility(value: GlobalResultVisibility) {
-        explorerPreferences.edit()
-            .putBoolean("hide_search_likes", value.hideLikes)
-            .putBoolean("hide_search_dislikes", value.hideDislikes)
-            .apply()
+    fun setDiscoveryVisibility(value: DiscoveryVisibility) {
+        explorerPreferences.edit().putString("discovery_visibility", value.name).apply()
     }
     private val logger = Logger.withTag("LadiesExplorer")
     private val logBridge = DiagnosticEventQueue()
@@ -250,38 +243,53 @@ class CoreStore(context: Context) {
         recorded("setPersonPreference") { engine.setPreference(personId, preference) }
     }
 
-    suspend fun setListingFavorite(listingId: Long, favorite: Boolean) =
-        withContext(Dispatchers.IO) { engine.setListingFavorite(listingId, favorite) }
-
-    suspend fun setPersonFavorite(personId: Long, favorite: Boolean) = withContext(Dispatchers.IO) {
-        recorded("setPersonFavorite") { engine.setFavorite(personId, favorite) }
+    suspend fun loadLastSearch(): SavedSearchDefinition? = withContext(Dispatchers.IO) {
+        recorded("loadLastSearch") { engine.loadLastSearch() }
     }
 
-    suspend fun loadDefaultSearch(): SavedSearchDefinition? = withContext(Dispatchers.IO) {
-        recorded("loadDefaultSearch") { engine.loadDefaultSearch() }
-    }
-
-    suspend fun saveDefaultSearch(query: SearchRequest, local: LocalVisibility): SavedSearchDefinition =
+    suspend fun saveLastSearch(query: SearchRequest, local: LocalVisibility): SavedSearchDefinition =
         withContext(Dispatchers.IO) {
-            recorded("saveDefaultSearch") { engine.saveDefaultSearch(query, local) }
+            recorded("saveLastSearch") { engine.saveLastSearch(query, local) }
         }
 
-    suspend fun preview(query: SearchRequest, control: RequestControl): SearchPreview =
-        withContext(Dispatchers.IO) {
-            recorded("preview city=${query.city} radius=${query.radiusKm}") {
-                engine.previewSource(query, control)
+    suspend fun startSearchSession(
+        query: SearchRequest,
+        local: LocalVisibility,
+        control: RequestControl,
+        savedSearchId: String? = null,
+    ): SearchSessionClient = withContext(Dispatchers.IO) {
+        val session = recorded("startSearchSession city=${query.city} radius=${query.radiusKm}") {
+            engine.startSearchSession(query, local, savedSearchId)
+        }
+        object : SearchSessionClient {
+            override suspend fun fetchFirstPage(): SearchPageStep =
+                withContext(Dispatchers.IO) {
+                    recorded("searchFirstPage") { session.fetchFirstPage(control) }
+                }
+
+            override suspend fun fetchNextPage(): SearchPageStep =
+                withContext(Dispatchers.IO) {
+                    recorded("searchNextPage") { session.fetchNextPage(control) }
+                }
+
+            override suspend fun finishPartial(): SearchPageStep =
+                withContext(Dispatchers.IO) {
+                    recorded("searchFinishPartial") { session.finishPartial() }
+                }
+
+            override fun close() {
+                session.close()
             }
         }
-
-    suspend fun search(query: SearchRequest, local: LocalVisibility, control: RequestControl): SearchResponse = withContext(Dispatchers.IO) {
-        recorded("search city=${query.city} radius=${query.radiusKm}") {
-            engine.searchSource(query, local, control)
-        }
     }
 
-    suspend fun activeSearchCards(runId: Long, local: LocalVisibility): List<DiscoveryCard> =
+    suspend fun activeSearchCards(
+        runId: Long,
+        local: LocalVisibility,
+        visibility: DiscoveryVisibility,
+    ): List<DiscoveryCard> =
         withContext(Dispatchers.IO) {
-            engine.activeSearchCards(runId, local)
+            engine.activeSearchCards(runId, local, visibility)
         }
 
     suspend fun archiveProfileMedia(snapshotId: Long, control: RequestControl): MediaArchiveReport =
@@ -307,15 +315,15 @@ class CoreStore(context: Context) {
         engine.hasCachedProfile(listingId)
     }
 
-    suspend fun frequentFilters(): List<FrequentFilter> =
-        withContext(Dispatchers.IO) { engine.frequentFilters() }
-
     suspend fun sourceFilterCatalog(): SourceFilterCatalog = withContext(Dispatchers.IO) {
         engine.sourceFilterCatalog()
     }
 
-    suspend fun discoveryCards(cursor: DiscoveryCursor? = null): DiscoveryPage = withContext(Dispatchers.IO) {
-        engine.discoveryCards(50u, cursor)
+    suspend fun discoveryCards(
+        cursor: DiscoveryCursor? = null,
+        visibility: DiscoveryVisibility = DiscoveryVisibility.UNRATED,
+    ): DiscoveryPage = withContext(Dispatchers.IO) {
+        engine.discoveryCards(50u, cursor, visibility)
     }
 
     suspend fun savedStatusTargets(): List<Long> = withContext(Dispatchers.IO) {
@@ -332,6 +340,10 @@ class CoreStore(context: Context) {
         limits: Pair<UInt, UInt>,
     ): SavedPeopleWindow = withContext(Dispatchers.IO) {
         engine.savedPeopleWindow(kind, sort, limits.first, limits.second)
+    }
+
+    suspend fun acknowledgeFavorites(): Unit = withContext(Dispatchers.IO) {
+        engine.acknowledgeFavorites()
     }
 
     suspend fun mapOverview(listingIds: List<Long>, runId: Long?): MapOverview = withContext(Dispatchers.IO) {

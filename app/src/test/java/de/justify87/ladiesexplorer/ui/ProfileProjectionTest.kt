@@ -50,7 +50,7 @@ class ProfileProjectionTest {
             {
                 beforeRead()
                 if (failDiscovery) error("grid read failed")
-                DiscoveryProjection(null, emptyList(), DiscoveryPage(listOf(fixtureCard(7L)), null))
+                DiscoveryProjection(null, emptyList(), DiscoveryPage(listOf(fixtureCard(7L)), null), state.value.visibility)
             },
             { if (failSaved) error("saved read failed"); SavedPeopleWindow(page, null) },
         )
@@ -76,7 +76,7 @@ class ProfileProjectionTest {
         search.value = search.value.acceptRun(run, listOf(fixtureCard(1L)))
         val activePublisher = DiscoveryProjectionPublisher(search, state, SwipeSession(), { epoch },
             { error("active run must not alter local window") },
-            { DiscoveryProjection(3L, listOf(fixtureCard(7L)), DiscoveryPage(listOf(fixtureCard(7L)), null)) },
+            { DiscoveryProjection(3L, listOf(fixtureCard(7L)), DiscoveryPage(listOf(fixtureCard(7L)), null), state.value.visibility) },
             { error("saved read failed") },
         )
         assertFalse(activePublisher.project(1L))
@@ -109,7 +109,7 @@ class ProfileProjectionTest {
         val publisher = DiscoveryProjectionPublisher(search, state, SwipeSession(), { 1L }, {},
             {
                 assertFalse("Background refresh must not show foreground loading", state.value.loading)
-                DiscoveryProjection(null, emptyList(), DiscoveryPage(rows, null))
+                DiscoveryProjection(null, emptyList(), DiscoveryPage(rows, null), state.value.visibility)
             },
             { SavedPeopleWindow(page, null) })
         assertTrue(publisher.project(1L, background = true))
@@ -168,7 +168,6 @@ class ProfileProjectionTest {
 
     @Test(timeout = 15_000) fun productionPreferenceCommitUsesCasThenTraversesOnlyForExplicitDeckDecision() = runBlocking {
         val state = DiscoverUiState(cards = listOf(fixtureCard(4L, 1L)), loading = false)
-        val token = requireNotNull(state.swipeToken(fixtureSwipe())).copy(preference = Preference.LIKE)
         val deck = SwipeSession()
         val writes = mutableListOf<Preference>()
         val write: suspend (Long, Preference?, Preference) -> Preference = { listing, expected, target ->
@@ -177,40 +176,38 @@ class ProfileProjectionTest {
             writes += target
             Preference.LIKE
         }
-        commitProfilePreference(token, Preference.NONE, write, deck::visit)
+        commitProfilePreference(4L, 1L, Preference.LIKE, Preference.NONE, write, deck::visit, fromSwipe = true)
         assertNull(deck.last)
-        assertEquals(listOf(1L), deck.queue(state.cards, active = true).map { it.personId })
-        val detail = DetailIdentityToken(2L, token.listingId, token.ownerId, token.snapshotId,
-            token.projectionRevision, token.preference, token.favorite, token.candidates)
-        commitProfilePreference(detail, Preference.DISLIKE, write, deck::visit)
+        assertEquals(listOf(1L), deck.queue(state.cards, DiscoveryVisibility.ALL).map { it.personId })
+        commitProfilePreference(4L, 1L, Preference.LIKE, Preference.DISLIKE, write, deck::visit, fromSwipe = false)
         assertNull(deck.last)
         try {
-            commitProfilePreference(token, Preference.DISLIKE, { _, _, _ -> error("CAS failed") }, deck::visit)
+            commitProfilePreference(4L, 1L, Preference.LIKE, Preference.DISLIKE,
+                { _, _, _ -> error("CAS failed") }, deck::visit, fromSwipe = true)
             fail("Expected CAS failure")
         } catch (_: IllegalStateException) { }
         assertNull(deck.last)
-        commitProfilePreference(token, Preference.DISLIKE, write, deck::visit)
+        commitProfilePreference(4L, 1L, Preference.LIKE, Preference.DISLIKE, write, deck::visit, fromSwipe = true)
         assertEquals(SwipeStep(4L, 1L, Preference.LIKE, Preference.DISLIKE), deck.last)
-        assertTrue(deck.queue(state.cards, active = true).isEmpty())
+        assertTrue(deck.queue(state.cards, DiscoveryVisibility.ALL).isEmpty())
         assertEquals(listOf(Preference.NONE, Preference.DISLIKE, Preference.DISLIKE), writes)
     }
 
     @Test(timeout = 15_000) fun committedNeutralResetReprojectsWithoutVisitEvenIfFeedReadFails() = runBlocking {
         val state = DiscoverUiState(cards = listOf(fixtureCard(4L, 1L)), loading = false)
-        val token = requireNotNull(state.swipeToken(fixtureSwipe())).copy(preference = Preference.LIKE)
         val deck = SwipeSession()
         var native = Preference.LIKE
         var writes = 0
         val outcome = writeAndProject(
             write = {
-                commitProfilePreference(token, Preference.NONE, { listing, expected, target ->
+                commitProfilePreference(4L, 1L, Preference.LIKE, Preference.NONE, { listing, expected, target ->
                     assertEquals(4L, listing)
-                            assertEquals(native, expected)
+                    assertEquals(native, expected)
                     val previous = native
                     native = target
                     writes++
                     previous
-                }, deck::visit)
+                }, deck::visit, fromSwipe = true)
             },
             project = { error("feed unavailable") },
         )
@@ -220,7 +217,7 @@ class ProfileProjectionTest {
         assertNull(deck.last)
         // Read-only recovery uses the native state and the unchanged traversal owner.
         val projected = state.cards.map { it.copy(preference = native) }
-        assertEquals(projected, deck.queue(projected, active = false))
+        assertEquals(projected, deck.queue(projected, DiscoveryVisibility.UNRATED))
         assertEquals(1, writes)
     }
 

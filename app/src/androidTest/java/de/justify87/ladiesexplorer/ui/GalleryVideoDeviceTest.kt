@@ -14,6 +14,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import de.justify87.ladiesexplorer.core.Preference
 import de.justify87.ladiesexplorer.core.ProfileMediaItem
 import java.io.File
 import org.junit.Rule
@@ -46,8 +47,8 @@ class GalleryVideoDeviceTest {
                                 ProfileMediaItem("IMAGE", "", null, 2u)),
                             height = 360.dp, actionsEnabled = true, isCurrent = { true },
                             selection = remember { ProfileMediaSelection() },
-                            actionToken = null, compact = false, modifier = Modifier.testTag("video-hero"),
-                            favorite = false, onFavorite = {},
+                            profile = null, compact = false, modifier = Modifier.testTag("video-hero"),
+                            preference = Preference.NONE, onFavorite = {},
                         )
                     }
                 }
@@ -58,15 +59,15 @@ class GalleryVideoDeviceTest {
             }
             val hero = rule.onNodeWithTag("video-hero")
             val bounds = hero.fetchSemanticsNode().boundsInRoot
-            val favorite = rule.onNodeWithContentDescription("Als Favorit speichern")
+            val favControl = rule.onNodeWithContentDescription("Als Favorit speichern")
             val expected = heroMediaGeometry(IntSize(bounds.width.roundToInt(), bounds.height.roundToInt()),
                 IntSize(64, 64), false).favoriteOrigin(touchPx, paddingPx)
             rule.waitUntil(10_000) {
-                val target = favorite.fetchSemanticsNode().boundsInRoot
+                val target = favControl.fetchSemanticsNode().boundsInRoot
                 kotlin.math.abs(target.left - bounds.left - expected.x) <= 1f &&
                     kotlin.math.abs(target.top - bounds.top - expected.y) <= 1f
             }
-            favorite.performTouchInput { click(center) }
+            favControl.performTouchInput { click(center) }
             rule.onNodeWithContentDescription("Video pausieren").assertExists()
             rule.onNodeWithContentDescription("Video pausieren").performClick()
             rule.onNodeWithContentDescription("Video abspielen").assertExists()

@@ -18,18 +18,18 @@ pub(super) fn save_search(
     save_search_with_control(core, request, downloaded, None)
 }
 
-pub(super) fn save_search_with_control(
-    core: &LadiesCore,
-    request: &SearchRequest,
-    downloaded: DownloadedSearch,
-    control: Option<&RequestControl>,
-) -> Result<SearchResult, CoreError> {
-    if let Some(control) = control {
-        control.check()?;
-    }
-    let mut db = core.connection()?;
-    let tx = db.transaction()?;
-    let filters = json!({
+pub(super) struct RunProgressMeta {
+    pub server_count: Option<u32>,
+    pub total_pages: u32,
+    pub fetched_pages: u32,
+    pub partial: bool,
+    pub radius_boundary_stopped: bool,
+    pub radius_verified: bool,
+    pub finished: bool,
+}
+
+fn search_filters_json(request: &SearchRequest) -> Result<String, CoreError> {
+    Ok(json!({
         "category": request.category,
         "age_min": request.age_min,
         "age_max": request.age_max,
@@ -37,39 +37,38 @@ pub(super) fn save_search_with_control(
         "height_max": request.height_max,
         "selected": serde_json::from_str::<serde_json::Value>(&request.filters_json)
             .map_err(|e| CoreError::InvalidInput(format!("Invalid filters JSON: {e}")))?,
-    });
-    let metadata = json!({
+    })
+    .to_string())
+}
+
+fn search_metadata_json(request: &SearchRequest, meta: &RunProgressMeta) -> String {
+    json!({
         "requested_radius_km": request.radius_km,
-        "partial": downloaded.partial,
-        "radius_boundary_stopped": downloaded.radius_boundary_stopped,
-        "server_advert_count": downloaded.server_count,
-        "total_pages": downloaded.total_pages,
-        "fetched_pages": downloaded.fetched_pages,
-        "radius_verified": downloaded.radius_verified,
-    });
-    tx.execute(
-        "INSERT INTO search_runs
-         (city, city_slug, radius_km, filters_json, advert_count, distance_searched,
-          metadata_json, finished_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
-        params![
-            downloaded.city,
-            downloaded.city_slug,
-            request.radius_km,
-            filters.to_string(),
-            downloaded.server_count,
-            downloaded.radius_verified.then_some(request.radius_km),
-            metadata.to_string(),
-        ],
-    )?;
-    let run_id = tx.last_insert_rowid();
-    let mut profiles = Vec::with_capacity(downloaded.cards.len());
-    for (position, card) in downloaded.cards.iter().enumerate() {
+        "partial": meta.partial,
+        "radius_boundary_stopped": meta.radius_boundary_stopped,
+        "server_advert_count": meta.server_count,
+        "total_pages": meta.total_pages,
+        "fetched_pages": meta.fetched_pages,
+        "radius_verified": meta.radius_verified,
+    })
+    .to_string()
+}
+
+fn insert_search_cards(
+    tx: &rusqlite::Transaction<'_>,
+    run_id: i64,
+    start_position: i64,
+    cards: &[Card],
+    control: Option<&RequestControl>,
+) -> Result<Vec<SearchCard>, CoreError> {
+    let mut profiles = Vec::with_capacity(cards.len());
+    for (offset, card) in cards.iter().enumerate() {
         if let Some(control) = control {
             control.check()?;
         }
-        let (listing_id, person_id) = upsert_listing(&tx, card)?;
-        crate::map::prepare_evidence(&tx, listing_id, &card.city, None)?;
+        let position = start_position + offset as i64;
+        let (listing_id, person_id) = upsert_listing(tx, card)?;
+        crate::map::prepare_evidence(tx, listing_id, &card.city, None)?;
         tx.execute(
             "INSERT INTO search_results
              (search_run_id, listing_id, position, name, city, thumbnail_url,
@@ -78,7 +77,7 @@ pub(super) fn save_search_with_control(
             params![
                 run_id,
                 listing_id,
-                (position + 1) as i64,
+                position,
                 card.name,
                 card.city,
                 card.thumbnail_url,
@@ -100,7 +99,7 @@ pub(super) fn save_search_with_control(
                 listing_id,
                 run_id,
                 json!({
-                    "position": position + 1, "name": card.name, "city": card.city
+                    "position": position, "name": card.name, "city": card.city
                 })
                 .to_string()
             ],
@@ -117,6 +116,49 @@ pub(super) fn save_search_with_control(
             has_ai_content: card.has_ai_content,
         });
     }
+    Ok(profiles)
+}
+
+fn save_search_in_db(
+    db: &mut Connection,
+    request: &SearchRequest,
+    city: String,
+    city_slug: &str,
+    cards: &[Card],
+    meta: RunProgressMeta,
+    control: Option<&RequestControl>,
+) -> Result<SearchResult, CoreError> {
+    if let Some(control) = control {
+        control.check()?;
+    }
+    let tx = db.transaction()?;
+    let filters = search_filters_json(request)?;
+    let metadata = search_metadata_json(request, &meta);
+    let sql = if meta.finished {
+        "INSERT INTO search_runs
+         (city, city_slug, radius_km, filters_json, advert_count, distance_searched,
+          metadata_json, finished_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+    } else {
+        "INSERT INTO search_runs
+         (city, city_slug, radius_km, filters_json, advert_count, distance_searched,
+          metadata_json, finished_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)"
+    };
+    tx.execute(
+        sql,
+        params![
+            city,
+            city_slug,
+            request.radius_km,
+            filters,
+            meta.server_count,
+            meta.radius_verified.then_some(request.radius_km),
+            metadata,
+        ],
+    )?;
+    let run_id = tx.last_insert_rowid();
+    let profiles = insert_search_cards(&tx, run_id, 1, cards, control)?;
     if let Some(control) = control {
         control.check()?;
     }
@@ -126,17 +168,119 @@ pub(super) fn save_search_with_control(
             query: request.clone(),
             local: crate::saved_search::LocalVisibility::default(),
             search_run_id: run_id,
-            city: downloaded.city,
+            city,
             requested_radius_km: request.radius_km,
-            server_count: downloaded.server_count,
-            total_pages: downloaded.total_pages,
-            fetched_pages: downloaded.fetched_pages,
-            partial: downloaded.partial,
-            radius_boundary_stopped: downloaded.radius_boundary_stopped,
-            radius_verified: downloaded.radius_verified,
+            server_count: meta.server_count,
+            total_pages: meta.total_pages,
+            fetched_pages: meta.fetched_pages,
+            partial: meta.partial,
+            radius_boundary_stopped: meta.radius_boundary_stopped,
+            radius_verified: meta.radius_verified,
         },
         profiles,
     })
+}
+
+pub(super) fn save_search_page(
+    db: &mut Connection,
+    request: &SearchRequest,
+    city: String,
+    city_slug: &str,
+    cards: &[Card],
+    meta: RunProgressMeta,
+    control: Option<&RequestControl>,
+) -> Result<SearchResult, CoreError> {
+    save_search_in_db(db, request, city, city_slug, cards, meta, control)
+}
+
+pub(super) fn append_search_page(
+    db: &mut Connection,
+    run_id: i64,
+    request: &SearchRequest,
+    start_position: i64,
+    cards: &[Card],
+    meta: &RunProgressMeta,
+    control: Option<&RequestControl>,
+) -> Result<Vec<SearchCard>, CoreError> {
+    if let Some(control) = control {
+        control.check()?;
+    }
+    let tx = db.transaction()?;
+    let profiles = insert_search_cards(&tx, run_id, start_position, cards, control)?;
+    let metadata = search_metadata_json(request, meta);
+    let sql = if meta.finished {
+        "UPDATE search_runs
+         SET advert_count=?2, distance_searched=?3, metadata_json=?4,
+             finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE search_run_id=?1"
+    } else {
+        "UPDATE search_runs
+         SET advert_count=?2, distance_searched=?3, metadata_json=?4
+         WHERE search_run_id=?1"
+    };
+    tx.execute(
+        sql,
+        params![
+            run_id,
+            meta.server_count,
+            meta.radius_verified.then_some(request.radius_km),
+            metadata,
+        ],
+    )?;
+    if let Some(control) = control {
+        control.check()?;
+    }
+    tx.commit()?;
+    Ok(profiles)
+}
+
+pub(super) fn finish_search_run(
+    db: &mut Connection,
+    run_id: i64,
+    request: &SearchRequest,
+    meta: &RunProgressMeta,
+) -> Result<(), CoreError> {
+    let metadata = search_metadata_json(request, meta);
+    db.execute(
+        "UPDATE search_runs
+         SET advert_count=?2, distance_searched=?3, metadata_json=?4,
+             finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE search_run_id=?1",
+        params![
+            run_id,
+            meta.server_count,
+            meta.radius_verified.then_some(request.radius_km),
+            metadata,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(super) fn save_search_with_control(
+    core: &LadiesCore,
+    request: &SearchRequest,
+    downloaded: DownloadedSearch,
+    control: Option<&RequestControl>,
+) -> Result<SearchResult, CoreError> {
+    let mut db = core.connection()?;
+    let meta = RunProgressMeta {
+        server_count: downloaded.server_count,
+        total_pages: downloaded.total_pages,
+        fetched_pages: downloaded.fetched_pages,
+        partial: downloaded.partial,
+        radius_boundary_stopped: downloaded.radius_boundary_stopped,
+        radius_verified: downloaded.radius_verified,
+        finished: true,
+    };
+    save_search_in_db(
+        &mut db,
+        request,
+        downloaded.city,
+        &downloaded.city_slug,
+        &downloaded.cards,
+        meta,
+        control,
+    )
 }
 
 fn upsert_listing(db: &Connection, card: &Card) -> Result<(i64, i64), CoreError> {
@@ -200,7 +344,7 @@ pub(super) fn saved_status_targets(core: &LadiesCore) -> Result<Vec<i64>, CoreEr
     let mut stmt = db.prepare(
         "SELECT l.listing_id FROM listings l
          JOIN person_user_state u ON u.person_id=l.person_id
-         WHERE l.source='LADIES' AND (u.favorite=1 OR u.preference!='NONE')
+         WHERE l.source='LADIES' AND u.preference!='NONE'
          ORDER BY l.last_seen_at DESC,l.listing_id DESC",
     )?;
     let rows = stmt.query_map([], |row| row.get(0))?;
@@ -224,7 +368,7 @@ fn listing_target_in(
              FROM listings l JOIN person_user_state u ON u.person_id=l.person_id
              JOIN persons p ON p.person_id=l.person_id
              WHERE l.listing_id=?1 AND l.source='LADIES'
-               AND (?2=0 OR u.favorite=1 OR u.preference!='NONE')",
+               AND (?2=0 OR u.preference!='NONE')",
             params![listing_id, saved_only],
             |r| {
                 Ok((
@@ -741,8 +885,7 @@ mod tests {
         let found = save_cards(&core, vec![card("101", "Fixture"), card("102", "Other")]);
         let listing = found.profiles[0].listing_id;
         let person = found.profiles[0].person_id;
-        core.set_favorite(person, true).unwrap();
-        core.set_preference(person, crate::Preference::Like)
+        core.set_preference(person, crate::Preference::Favorite)
             .unwrap();
         assert_eq!(saved_status_targets(&core).unwrap(), vec![listing]);
         let target = listing_target(&core, listing, true).unwrap();
@@ -807,7 +950,8 @@ mod tests {
                 Some("https://www.ladies.de/sex-anzeigen/huren-hostessen/102".into()),
             )
             .unwrap();
-        core.set_favorite(person, true).unwrap();
+        core.set_preference(person, crate::Preference::Favorite)
+            .unwrap();
         {
             let db = core.connection().unwrap();
             db.execute(
@@ -960,15 +1104,13 @@ mod tests {
         assert_ne!(first.profiles[0].person_id, first.profiles[1].person_id);
         assert_eq!(core.status().unwrap().person_count, 2);
         let person_id = first.profiles[0].person_id;
-        core.set_favorite(person_id, true).unwrap();
-        core.set_preference(person_id, crate::Preference::Like)
+        core.set_preference(person_id, crate::Preference::Favorite)
             .unwrap();
         let again = save_cards(&core, vec![card("101", "Anna new")]);
         assert_eq!(again.profiles[0].listing_id, first.profiles[0].listing_id);
         assert_eq!(again.profiles[0].person_id, person_id);
         let person = core.get_person(person_id).unwrap().unwrap();
-        assert!(person.favorite);
-        assert_eq!(person.preference, crate::Preference::Like);
+        assert_eq!(person.preference, crate::Preference::Favorite);
         assert_eq!(person.listing_count, 1);
         assert_eq!(core.status().unwrap().person_count, 2);
         assert_eq!(core.status().unwrap().listing_count, 2);
@@ -1061,8 +1203,7 @@ mod tests {
         }
         drop(db);
         let person = core.get_person(person_id).unwrap().unwrap();
-        assert!(person.favorite);
-        assert_eq!(person.preference, crate::Preference::Like);
+        assert_eq!(person.preference, crate::Preference::Favorite);
     }
 
     #[test]
@@ -1221,7 +1362,8 @@ mod tests {
         let first = found.profiles[0].listing_id;
         let second = found.profiles[1].listing_id;
         let second_person = found.profiles[1].person_id;
-        core.set_favorite(second_person, true).unwrap();
+        core.set_preference(second_person, crate::Preference::Favorite)
+            .unwrap();
         save_profile(
             &core,
             first,
@@ -1267,7 +1409,10 @@ mod tests {
             .unwrap();
         assert_eq!(evidence, (1, found.profiles[0].person_id));
         drop(db);
-        assert!(core.get_person(second_person).unwrap().unwrap().favorite);
+        assert_eq!(
+            core.get_person(second_person).unwrap().unwrap().preference,
+            crate::Preference::Favorite
+        );
     }
 
     #[test]
@@ -1442,8 +1587,8 @@ mod tests {
         let mut source_profile = profile("Source");
         source_profile.phone_display = Some("0170 1234567".into());
         let snapshot = save_profile(&core, listing, &source.profile_url, source_profile).unwrap();
-        core.set_favorite(owner, true).unwrap();
-        core.set_preference(owner, crate::Preference::Like).unwrap();
+        core.set_preference(owner, crate::Preference::Favorite)
+            .unwrap();
         assert!(
             crate::identity::list(&core, listing)
                 .unwrap()
@@ -1508,23 +1653,24 @@ mod tests {
         assert_eq!(projected.person.person_id, new_owner);
         assert_eq!(projected.profile.snapshot_id, snapshot.snapshot_id);
         assert_eq!(projected.media.len(), 1);
-        assert!(projected.person.favorite);
-        assert_eq!(projected.person.preference, crate::Preference::Like);
+        assert_eq!(projected.person.preference, crate::Preference::Favorite);
         assert!(projected.candidates.is_empty());
         assert!(core.has_cached_profile(listing).unwrap());
         let grid = core
             .active_search_cards(
                 found.run.search_run_id,
                 crate::saved_search::LocalVisibility::default(),
+                crate::DiscoveryVisibility::All,
             )
             .unwrap();
         assert_eq!(
             grid.iter().map(|c| c.listing_id).collect::<Vec<_>>(),
             vec![listing, target.listing_id]
         );
-        assert!(grid.iter().all(|c| c.person_id == new_owner
-            && c.favorite
-            && c.preference == crate::Preference::Like));
+        assert!(
+            grid.iter()
+                .all(|c| c.person_id == new_owner && c.preference == crate::Preference::Favorite)
+        );
         let saved = core
             .saved_people_window(
                 crate::SavedPersonKind::Favorite,
@@ -1562,7 +1708,8 @@ mod tests {
         assert!(
             map.profiles
                 .iter()
-                .all(|profile| profile.person_id == new_owner && profile.favorite)
+                .all(|profile| profile.person_id == new_owner
+                    && profile.preference == crate::Preference::Favorite)
         );
         assert_eq!(core.person_detail(new_owner).unwrap().listings.len(), 2);
         assert!(core.acknowledge_saved_search_revision(saved_id).unwrap());

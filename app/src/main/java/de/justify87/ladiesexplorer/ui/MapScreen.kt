@@ -38,6 +38,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.google.gson.JsonObject
+import de.justify87.ladiesexplorer.core.DiscoveryVisibility
 import de.justify87.ladiesexplorer.core.MapProfile
 import de.justify87.ladiesexplorer.core.MapOverview
 import org.maplibre.android.MapLibre
@@ -102,6 +103,9 @@ internal fun MapScreen(
     membershipCurrent: Boolean,
     onProfile: (MapProfile) -> Unit,
     onMode: (DiscoverMode) -> Unit,
+    visibility: DiscoveryVisibility,
+    visibilityEnabled: Boolean,
+    onVisibility: (DiscoveryVisibility) -> Unit,
     profileEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -144,13 +148,15 @@ internal fun MapScreen(
     }
 
     val visibleState = if (membershipCurrent) state else state.copy(overview = null, loading = state.error == null)
-    val searchWarning = search.error != null || search.response?.let { it.partial || !it.radiusVerified } == true
+    val searchWarning = search.error != null ||
+        (!search.loadingPages && search.response?.let { it.partial || !it.radiusVerified } == true) ||
+        search.response?.radiusVerified == false
     val warning = searchWarning || visibleState.error != null || tileState == MapTileState.Failed
     val summary = when {
         search.error != null -> "Suchfehler"
         visibleState.error != null || tileState == MapTileState.Failed -> "Kartenfehler"
-        search.response?.let { it.partial || !it.radiusVerified } == true -> "Teilergebnis / Radius"
-        search.loading -> "Suche läuft"
+        !search.loadingPages && search.response?.let { it.partial || !it.radiusVerified } == true -> "Teilergebnis / Radius"
+        search.isSearching -> searchProgressLabel(search) ?: "Suche läuft"
         visibleState.resolving -> "Standortaufbereitung"
         visibleState.loading -> "Kartenbestand wird geladen"
         else -> "Profile und Status"
@@ -162,10 +168,17 @@ internal fun MapScreen(
         warning = warning,
         attributionInset = attributionInset,
         modeSwitcher = {
-            DiscoverModeSwitcher(DiscoverMode.Map, { mode ->
-                cameraReader?.invoke()?.let { camera = it }
-                onMode(mode)
-            }, Modifier)
+            DiscoveryHeaderControls(
+                visibility = visibility,
+                visibilityEnabled = visibilityEnabled,
+                onVisibility = onVisibility,
+                mode = DiscoverMode.Map,
+                onMode = { mode ->
+                    cameraReader?.invoke()?.let { camera = it }
+                    onMode(mode)
+                },
+                modifier = Modifier,
+            )
         },
         searchStatus = {
             if (hasDiscoverySearchStatus(search)) DiscoverySearchRunStatus(search, onCancelSearch)

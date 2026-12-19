@@ -229,31 +229,31 @@ class ProfilePresentationTest {
 
     @Test fun repeatedSkipAndPreferenceDuringRestoreRetainOriginalPosition() = runBlocking {
         val state = DiscoverUiState(cards = listOf(fixtureCard(4, 1)), activeRunId = 3, loading = false)
-        val card = requireNotNull(state.cardToken())
-        val token = requireNotNull(state.swipeToken(fixtureSwipe(snapshot = 12)))
+        val card = state.cards.first()
         val saved = SwipePresentation(4, 1, 11, "{}", "IMAGE:b", "profile-notes", 20,
             listOf("Notes"), runId = 3)
         val transient = saved.copy(mediaId = null, anchorKey = "hero", anchorOffset = 0)
-        assertEquals(saved, presentationForDecision(saved, transient, card))
-        assertEquals(saved, presentationForDecision(saved, null, card))
-        assertEquals(transient, presentationForDecision(saved.copy(runId = 7), transient, card))
+        assertEquals(saved, presentationForDecision(saved, transient, card.listingId, card.personId, state.activeRunId))
+        assertEquals(saved, presentationForDecision(saved, null, card.listingId, card.personId, state.activeRunId))
+        assertEquals(transient, presentationForDecision(saved.copy(runId = 7), transient, card.listingId, card.personId, state.activeRunId))
         val deck = SwipeSession()
-        val skip = SwipeStep(4, 1, presentation = presentationForDecision(saved, null, card))
+        val skip = SwipeStep(4, 1, presentation = presentationForDecision(saved, null, card.listingId, card.personId, state.activeRunId))
         deck.visit(skip)
         undoSwipeStep(skip, { _, _, _ -> error("skip must not write") }, { 1 }, deck::undo)
         assertEquals(saved, deck.restoredPresentation(state.cards.first()))
-        commitProfilePreference(token, Preference.LIKE, { _, _, _ -> Preference.NONE },
-            deck::visit, presentationForDecision(saved, transient, card))
+        commitProfilePreference(4, 1, Preference.NONE, Preference.LIKE, { _, _, _ -> Preference.NONE },
+            deck::visit, fromSwipe = true,
+            presentation = presentationForDecision(saved, transient, card.listingId, card.personId, state.activeRunId),
+            runId = state.activeRunId)
         assertEquals(saved, deck.last?.presentation)
-        val detail = DetailIdentityToken(2, 4, 1, 12, 1, Preference.NONE, false, emptyList())
-        commitProfilePreference(detail, Preference.DISLIKE, { _, _, _ -> Preference.NONE },
-            { error("standalone must never visit") }, saved)
+        commitProfilePreference(4, 1, Preference.NONE, Preference.DISLIKE, { _, _, _ -> Preference.NONE },
+            { error("standalone must never visit") }, fromSwipe = false, presentation = saved, runId = state.activeRunId)
     }
 
     @Test fun committedDecisionRetainsPresentationOnlyForMatchingSwipeAndUndoCasSuccess() = runBlocking {
         val state = DiscoverUiState(cards = listOf(fixtureCard(4, 1)), activeRunId = 3, loading = false)
-        val token = requireNotNull(state.swipeToken(fixtureSwipe()))
-        val position = SwipePresentation(4, 1, token.snapshotId, "{}", "IMAGE:fixture",
+        val profile = fixtureSwipe()
+        val position = SwipePresentation(4, 1, profile.profile.snapshotId, "{}", "IMAGE:fixture",
             "hero", 12, emptyList(), runId = 3)
         val deck = SwipeSession()
         var native = Preference.NONE
@@ -265,7 +265,8 @@ class ProfilePresentationTest {
             previous
         }
         val outcome = writeAndProject(write = {
-            commitProfilePreference(token, Preference.LIKE, write, deck::visit, position)
+            commitProfilePreference(4, 1, Preference.NONE, Preference.LIKE, write, deck::visit,
+                fromSwipe = true, presentation = position, runId = 3)
         }, project = { error("read failed after commit") })
         assertTrue(outcome is DiscoveryMutationOutcome.ProjectionFailed)
         val step = requireNotNull(deck.last)
@@ -282,7 +283,8 @@ class ProfilePresentationTest {
         assertEquals(Preference.NONE, native)
         assertNull(deck.last)
         assertEquals(position, deck.restoredPresentation(state.cards.first()))
-        commitProfilePreference(token, Preference.LIKE, write, deck::visit, position.copy(runId = 4))
+        commitProfilePreference(4, 1, Preference.NONE, Preference.LIKE, write, deck::visit,
+            fromSwipe = true, presentation = position.copy(runId = 4), runId = 3)
         assertNull(deck.last?.presentation)
     }
 

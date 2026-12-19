@@ -28,6 +28,41 @@ internal fun savedDeltaText(info: SavedSearchInfo): String {
 }
 
 @Composable
+internal fun SavedSearchDialog(
+    state: SavedSearchUiState,
+    actionsEnabled: Boolean,
+    onName: (String) -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val dialog = state.dialog ?: return
+    val deleting = dialog.kind == SavedDialogKind.Delete
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(when (dialog.kind) {
+            SavedDialogKind.Create -> "Aktuelle Filter speichern"
+            SavedDialogKind.Rename -> "Suche umbenennen"
+            SavedDialogKind.Delete -> "Suche löschen?"
+        }) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (deleting) Text(dialog.name)
+                else OutlinedTextField(dialog.name, onName, label = { Text("Name") },
+                    singleLine = true, enabled = !state.busy)
+                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (state.operation == SavedOperation.Write) LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = { TextButton(onClick = onConfirm,
+            colors = ButtonDefaults.textButtonColors(contentColor = if (deleting) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary),
+            enabled = actionsEnabled && (deleting || dialog.name.isNotBlank() && dialog.name.length <= 100)) {
+            Text(if (deleting) "Löschen" else "Speichern")
+        } },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !state.blockingNavigation) { Text("Abbrechen") } },
+    )
+}
+
+@Composable
 internal fun SavedSearchOverview(
     state: SavedSearchUiState,
     enabled: Boolean,
@@ -35,32 +70,13 @@ internal fun SavedSearchOverview(
     modifier: Modifier = Modifier,
 ) {
     val actions = enabled && !state.busy && state.listAvailable
-    state.dialog?.let { dialog ->
-        val deleting = dialog.kind == SavedDialogKind.Delete
-        AlertDialog(
-            onDismissRequest = { controller.dismissDialog() },
-            title = { Text(when (dialog.kind) {
-                SavedDialogKind.Create -> "Aktuelle Filter speichern"
-                SavedDialogKind.Rename -> "Suche umbenennen"
-                SavedDialogKind.Delete -> "Suche löschen?"
-            }) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (deleting) Text(dialog.name)
-                    else OutlinedTextField(dialog.name, { name -> controller.dialogName(name) }, label = { Text("Name") },
-                        singleLine = true, enabled = !state.busy)
-                    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    if (state.operation == SavedOperation.Write) LinearProgressIndicator(Modifier.fillMaxWidth())
-                }
-            },
-            confirmButton = { TextButton(onClick = { controller.confirmDialog() },
-                colors = ButtonDefaults.textButtonColors(contentColor = if (deleting) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary),
-                enabled = actions && (deleting || dialog.name.isNotBlank() && dialog.name.length <= 100)) {
-                Text(if (deleting) "Löschen" else "Speichern")
-            } },
-            dismissButton = { TextButton(onClick = { controller.dismissDialog() }, enabled = !state.blockingNavigation) { Text("Abbrechen") } },
-        )
-    }
+    SavedSearchDialog(
+        state = state,
+        actionsEnabled = actions,
+        onName = controller::dialogName,
+        onConfirm = controller::confirmDialog,
+        onDismiss = controller::dismissDialog,
+    )
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = shellContentInset(), vertical = ShellMetrics.inset),
         verticalArrangement = Arrangement.spacedBy(ShellMetrics.small)) {
         item {
@@ -102,7 +118,11 @@ internal fun SavedSearchOverview(
                     TextButton(onClick = { controller.showDialog(SavedDialogKind.Rename, saved) }, enabled = actions) { Text("Umbenennen") }
                     TextButton(onClick = { controller.showDialog(SavedDialogKind.Delete, saved) }, enabled = actions,
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Löschen") }
-                    if (saved.unreadNewResults) TextButton(onClick = { controller.acknowledge(saved.searchId, saved.revision, fromResults = false) }, enabled = actions) { Text("Als gelesen markieren") }
+                    if (saved.unreadNewResults) TextButton(
+                        onClick = { controller.acknowledge(saved.searchId, saved.revision, fromResults = false) },
+                        enabled = actions,
+                        modifier = Modifier.heightIn(min = ShellMetrics.touch),
+                    ) { Text("Gelesen") }
                 }
             }
         }
@@ -153,8 +173,11 @@ internal fun SavedSearchResultsScreen(
                 Text("${result.cards.size} geladen · aktuelle lokale Profildaten", style = MaterialTheme.typography.bodySmall)
                 info?.lastError?.let { Text("Letzte Prüfung fehlgeschlagen: $it", color = MaterialTheme.colorScheme.error) }
                 TextButton(onClick = { onRetry() }, enabled = enabled && !state.busy) { Text("Aktualisieren") }
-                if (info?.unreadNewResults == true && result.revision != null) TextButton(onClick = { onAcknowledge(result.id, result.revision) },
-                    enabled = enabled && !state.busy) { Text("Als gelesen markieren") }
+                if (info?.unreadNewResults == true && result.revision != null) TextButton(
+                    onClick = { onAcknowledge(result.id, result.revision) },
+                    enabled = enabled && !state.busy,
+                    modifier = Modifier.heightIn(min = ShellMetrics.touch),
+                ) { Text("Gelesen") }
             }
         }
         state.error?.let { error ->

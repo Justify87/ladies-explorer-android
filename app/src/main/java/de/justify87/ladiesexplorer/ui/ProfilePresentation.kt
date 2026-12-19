@@ -22,17 +22,14 @@ data class SwipePresentation(
     internal fun matches(projection: ProfileProjectionKey?, run: Long?) = projection != null &&
         runId == run && listingId == projection.listingId && ownerId == projection.ownerId
 
-    internal fun matches(token: SwipeActionToken) = runId == token.runId &&
-        listingId == token.listingId && ownerId == token.ownerId
+    internal fun matches(listingId: Long, ownerId: Long, runId: Long?) =
+        this.runId == runId && this.listingId == listingId && this.ownerId == ownerId
 
     // Stable keys survive a changed snapshot; pixel offsets do not necessarily do so.
     internal fun anchorFor(projection: ProfileProjectionKey) = anchorKey?.let {
         ProfileScrollAnchor(it, if (snapshotId == projection.snapshotId && filters == projection.filters)
             anchorOffset.coerceAtLeast(0) else 0)
     }
-
-    internal fun matches(token: SwipeCardToken) = runId == token.deck.runId &&
-        listingId == token.listingId && ownerId == token.ownerId
 }
 
 internal class SwipePresentationCapture {
@@ -41,8 +38,9 @@ internal class SwipePresentationCapture {
 
 /** Preserve the pending receipt until applied; live captures cannot overwrite it. */
 internal fun presentationForDecision(
-    pending: SwipePresentation?, captured: SwipePresentation?, card: SwipeCardToken,
-): SwipePresentation? = pending?.takeIf { it.matches(card) } ?: captured?.takeIf { it.matches(card) }
+    pending: SwipePresentation?, captured: SwipePresentation?, listingId: Long, ownerId: Long, runId: Long?,
+): SwipePresentation? = pending?.takeIf { it.matches(listingId, ownerId, runId) }
+    ?: captured?.takeIf { it.matches(listingId, ownerId, runId) }
 
 /** A new composition reapplies a pending receipt against its own layout. */
 internal class ProfileRestoreCoordinator {
@@ -251,17 +249,17 @@ internal class ProfileNoteDemand(private val scope: CoroutineScope) {
     private var job: Job? = null
 
     fun request(
-        token: ProfileIdentityToken?,
+        profile: ProfileReadModel?,
         retry: Boolean,
-        isCurrent: (ProfileIdentityToken) -> Boolean,
+        isCurrent: (ProfileReadModel) -> Boolean,
         load: suspend (Long, Long) -> Unit,
     ) {
-        if (closed || token == null || status == Status.Loading ||
-            (!retry && status != Status.Idle) || !isCurrent(token)) return
+        if (closed || profile == null || status == Status.Loading ||
+            (!retry && status != Status.Idle) || !isCurrent(profile)) return
         status = Status.Loading
         job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                load(token.listingId, token.ownerId)
+                load(profile.profile.listingId, profile.identity.personId)
             } finally {
                 if (!closed) status = Status.Settled
             }

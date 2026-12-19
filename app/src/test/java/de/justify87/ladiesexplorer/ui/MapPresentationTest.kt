@@ -12,8 +12,8 @@ import org.maplibre.geojson.Point
 import org.junit.Test
 
 class MapPresentationTest {
-    private val a = MapProfile(1L, 1L, "Fixture A", "Leipzig", "Leipzig", 51.34, 12.37, "CITY", true, null)
-    private val b = a.copy(listingId = 2L, personId = 2L, name = "Fixture B", favorite = false)
+    private val a = MapProfile(1L, 1L, "Fixture A", "Leipzig", "Leipzig", 51.34, 12.37, "CITY", Preference.FAVORITE, null)
+    private val b = a.copy(listingId = 2L, personId = 2L, name = "Fixture B", preference = Preference.NONE)
     private val c = a.copy(listingId = 3L, personId = 3L, longitude = 12.38)
 
     @Test fun locationPrecisionIsExplicitlyApproximate() {
@@ -88,7 +88,7 @@ class MapPresentationTest {
         val card = DiscoveryCard(listingId = photo.listingId, personId = photo.personId,
             name = "Fixture", city = "Leipzig", thumbnailUrl = photo.thumbnailUrl,
             localPath = "/fixture/photo.png", description = null, preference = Preference.NONE,
-            favorite = false, hasVideo = false, hasAiContent = false, isPremium = false, age = null)
+            hasVideo = false, hasAiContent = false, isPremium = false, age = null)
         val paths = mapThumbnailPaths(listOf(photo), listOf(card))
         assertEquals(mapOf(photo.listingId to "/fixture/photo.png"), paths)
         assertTrue(mapThumbnailPaths(listOf(photo), listOf(card.copy(personId = 99L))).isEmpty())

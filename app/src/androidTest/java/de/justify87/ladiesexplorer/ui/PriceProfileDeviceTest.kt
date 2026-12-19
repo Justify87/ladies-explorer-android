@@ -15,34 +15,30 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 
-/** Exercise the actual shared lazy profile section in both rendered token contexts. */
+/** Exercise the actual shared lazy profile section in both theme contexts. */
 class PriceProfileDeviceTest {
     @get:Rule val rule = createComposeRule()
 
-    @Test fun swipeContextUsesSharedPriceEditor() = exercise(
-        SwipeActionToken(null, 1, 4, 1, 11, 1, Preference.NONE, false, emptyList()),
-    )
+    @Test fun swipeContextUsesSharedPriceEditor() = exercise(dark = true)
 
-    @Test fun standaloneContextUsesSharedPriceEditor() = exercise(
-        DetailIdentityToken(1, 4, 1, 11, 1, Preference.NONE, false, emptyList()),
-    )
+    @Test fun standaloneContextUsesSharedPriceEditor() = exercise(dark = false)
 
-    private fun exercise(token: ProfileIdentityToken) {
+    private fun exercise(dark: Boolean) {
         val profile = ProfileResponse(
             listingId = 4, snapshotId = 11, name = "Fixture", city = "Fixture city", description = "", postalCode = null,
             phoneDisplay = null, publishedAt = null,
         )
         val model = ProfileReadModel(NativeProfileProjection(
             profile, ProfileIdentity(1, "ACTIVE", null, false, false, false, null),
-            PersonSummary(1, Preference.NONE, false, 1u),
+            PersonSummary(1, Preference.NONE, 1u),
             emptyList(), emptyList(), emptyList(),
         ), true)
         val rows = mutableListOf<PriceList>()
         var reads = 0
         var writes = 0
-        val paid = if (token is SwipeActionToken) PaidEncounter("2026-11-23T12:00:00.000Z", 42) else null
+        val paid = if (dark) PaidEncounter("2026-11-23T12:00:00.000Z", 42) else null
         lateinit var editor: PriceEditor
-        editor = PriceEditor({ it == token }, { listing, owner ->
+        editor = PriceEditor({ it == model }, { listing, owner ->
             assertEquals(4L, listing)
             assertEquals(1L, owner)
             reads++
@@ -65,10 +61,10 @@ class PriceProfileDeviceTest {
         lateinit var listState: LazyListState
         rule.setContent {
             pxPerDp = LocalDensity.current.density
-            MaterialTheme(colorScheme = if (token is SwipeActionToken) ladiesDarkColors else ladiesLightColors) {
+            MaterialTheme(colorScheme = if (dark) ladiesDarkColors else ladiesLightColors) {
                 listState = rememberLazyListState()
-                ProfileFlow(listState, model, "{}", token, false, emptyMap(), notes,
-                    { it == token && editor.edit == null }, { _, _ -> },
+                ProfileFlow(listState, model, "{}", model, false, emptyMap(), notes,
+                    { it == model && editor.edit == null }, { _, _ -> },
                     modifier = Modifier.fillMaxSize().testTag("price-flow"),
                     panelReads = panelReads, prices = editor) {
                     item("hero") { Text("Fixture") }

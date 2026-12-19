@@ -10,7 +10,7 @@ import java.time.ZoneId
 
 class EncounterEditorTest {
     private val zone = ZoneId.of("Europe/Berlin")
-    private val token = SwipeActionToken(null, 1, 4, 1, 11, 1, Preference.NONE, false, emptyList())
+    private val profile = fixtureSwipe(4, 1, 11)
     private val values = EncounterValues(null, "2026-11-24T12:00:00.123Z", null, null, null, null, null, null, emptyList())
     private val row = Encounter(5, 1, values, values.occurredAt, values.occurredAt)
 
@@ -64,8 +64,8 @@ class EncounterEditorTest {
     @Test(timeout = 15000) fun staleReadAndForeignPanelCannotOpenAnEditor() = runBlocking {
         val oldStarted = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        val other = token.copy(session = 2, listingId = 6, ownerId = 2)
-        var current: ProfileIdentityToken = token
+        val other = fixtureSwipe(6, 2, 11).copy(revision = 2)
+        var current: ProfileReadModel = profile
         val editor = EncounterEditor({ it == current }, { _, owner ->
             if (owner == 1L) {
                 oldStarted.complete(Unit)
@@ -73,15 +73,15 @@ class EncounterEditorTest {
                 listOf(row)
             } else emptyList()
         }, { _, _ -> error("No write admitted") })
-        val old = launch { editor.load(token) }
+        val old = launch { editor.load(profile) }
         oldStarted.awaitSignal()
         val stale = checkNotNull(editor.panel)
         current = other
-        editor.detach(token)
+        editor.detach(profile)
         editor.load(other)
         release.complete(Unit)
         old.join()
-        assertEquals(other, editor.panel?.token)
+        assertEquals(other, editor.panel?.profile)
         assertEquals(emptyList<Encounter>(), editor.panel?.snapshot)
         editor.begin(stale)
         editor.begin(checkNotNull(editor.panel), row)
@@ -89,27 +89,27 @@ class EncounterEditorTest {
     }
 
     @Test(timeout = 15000) fun lifecycleRequiresExplicitSameOwnerResumeAndDiscard() = runBlocking {
-        var current: ProfileIdentityToken = token
+        var current: ProfileReadModel = profile
         val editor = EncounterEditor({ it == current }, { _, _ -> listOf(row) }, { _, _ -> error("No write") })
-        editor.load(token)
+        editor.load(profile)
         editor.begin(checkNotNull(editor.panel), row)
         editor.change(checkNotNull(editor.edit)) {
             it.copy(note = "retained").addService().changeService(0) { line -> line.copy(name = "Fixture") }
         }
         val draft = checkNotNull(editor.edit)
-        val foreign = token.copy(session = 2, ownerId = 2)
+        val foreign = fixtureSwipe(4, 2, 11).copy(revision = 2)
         current = foreign
-        editor.detach(token)
+        editor.detach(profile)
         editor.load(foreign)
         assertFalse(editor.canResume(draft))
         editor.save(draft)
         assertSame(draft, editor.edit)
-        current = token.copy(session = 3)
+        current = profile.copy(revision = 3)
         editor.load(current)
         assertTrue(editor.canResume(draft))
         editor.resume(draft)
         val resumed = checkNotNull(editor.edit)
-        assertEquals(current, resumed.token)
+        assertEquals(current, resumed.profile)
         assertEquals(row, resumed.expected)
         assertEquals("retained", resumed.draft.note)
         assertEquals("Fixture", resumed.draft.services.single().name)
@@ -125,7 +125,7 @@ class EncounterEditorTest {
     @Test(timeout = 15000) fun writeFailureKeepsDraftAndCommittedReadFailureNeverReplaysWrite() = runBlocking {
         val writes = mutableListOf<Pair<EncounterEdit, EncounterValues?>>()
         var failRead = false
-        val detail = DetailIdentityToken(1, 4, 1, 11, 1, Preference.NONE, false, emptyList())
+        val detail = fixtureSwipe(4, 1, 11)
         val editor = EncounterEditor({ it == detail }, { _, _ ->
             if (failRead) error("read failed")
             listOf(row)
@@ -159,11 +159,11 @@ class EncounterEditorTest {
 
     @Test(timeout = 15000) fun deleteNeedsExplicitConfirmationAndOnlySubmitsOnce() = runBlocking {
         val writes = mutableListOf<EncounterEdit>()
-        val editor = EncounterEditor({ it == token }, { _, _ -> listOf(row) }, { edit, v ->
+        val editor = EncounterEditor({ it == profile }, { _, _ -> listOf(row) }, { edit, v ->
             assertNull(v)
             writes += edit
         })
-        editor.load(token)
+        editor.load(profile)
         editor.begin(checkNotNull(editor.panel), row, deleting = true)
         editor.requestDismiss(checkNotNull(editor.edit))
         assertNull(editor.edit)

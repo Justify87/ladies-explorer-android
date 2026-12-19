@@ -1,29 +1,34 @@
 package de.justify87.ladiesexplorer.ui
 
 import de.justify87.ladiesexplorer.core.Preference
-import de.justify87.ladiesexplorer.core.GlobalResultVisibility
-import de.justify87.ladiesexplorer.core.SearchPreview
+import de.justify87.ladiesexplorer.core.DiscoveryVisibility
+import de.justify87.ladiesexplorer.core.SavedSearchDefinition
+import de.justify87.ladiesexplorer.core.SearchPageStep
 import de.justify87.ladiesexplorer.core.SearchRequest
 import de.justify87.ladiesexplorer.core.SearchResponse
+import de.justify87.ladiesexplorer.core.SearchSessionClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import de.justify87.ladiesexplorer.core.DiscoveryCursor
 import de.justify87.ladiesexplorer.core.DiscoveryPage
 import de.justify87.ladiesexplorer.core.SourceFilterCatalog
-import de.justify87.ladiesexplorer.core.FrequentFilter
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class SearchRunStateTest {
-    @Test fun localFilterSearchFindsRenderedMarkerLabelsAndExistingAliases() {
+    @Test fun localFilterSearchFindsRenderedMarkerLabelsAndRejectsNaturalAlias() {
         listOf("", "Ohne KI-Markierung", "ki-markiert", "Markierung",
             "Bilddarstellung und lokale Filter", "Nur mit Bildern", "Nur mit Video",
-            "Dislikes ausblenden", "Likes ausblenden", "Fotos", "Natürlich", "FaceApp").forEach {
+            "Fotos", "FaceApp").forEach {
             assertTrue("Missing local filters for '$it'", matchesLocalFilterQuery(it))
         }
+        assertFalse(matchesLocalFilterQuery("Natürlich"))
         assertFalse(matchesLocalFilterQuery("Haarfarbe"))
+        assertFalse(matchesLocalFilterQuery("Likes ausblenden"))
+        assertFalse(matchesLocalFilterQuery("Dislikes ausblenden"))
     }
 
     private fun response(id: Long, partial: Boolean = false) = SearchResponse(
@@ -60,59 +65,55 @@ class SearchRunStateTest {
         assertEquals(ProfileMatchContext.Saved("fixture", 8L), profileMatchContextForOwner(saved, 8L))
     }
 
-    @Test fun effectiveGlobalRulesAreUsedForMatchContextWithoutMutatingExecutedRun() {
-        val run = response(1).copy(local = defaultLocalVisibility().copy(hideDislikes = false))
-        val global = GlobalResultVisibility(hideLikes = true, hideDislikes = true)
-        val match = executedProfileMatchContext(run, 7L, global)
-        assertEquals(ProfileMatchContext.Run(1L, 7L, run.local.copy(hideLikes = true, hideDislikes = true)), match)
-        assertFalse(run.local.hideLikes)
-        assertFalse(run.local.hideDislikes)
+    @Test fun profileMatchContextEncodesWithoutObsoleteVisibilityFlags() {
+        val run = response(1).copy(local = defaultLocalVisibility().copy(videoOnly = true))
+        val encoded = executedProfileMatchContext(run, 7L).encode()
+        assertTrue(encoded.contains("\"video_only\":true"))
+        assertFalse(encoded.contains("hide_likes"))
+        assertFalse(encoded.contains("hide_dislikes"))
     }
 
-    @Test fun filteredMembershipFeedsGridMapAndSwipeWithoutReplayOrResetRestoringHiddenCards() {
+    @Test fun filteredMembershipFeedsGridMapAndSwipeAcrossAllThreeVisibilityModes() {
         val run = response(1)
         val neutral = card(1)
-        val liked = card(2).copy(preference = Preference.LIKE, favorite = true)
-        val disliked = card(3).copy(preference = Preference.DISLIKE)
+        val liked = card(2).copy(preference = Preference.LIKE)
+        val favorite = card(3).copy(preference = Preference.FAVORITE)
+        val disliked = card(4).copy(preference = Preference.DISLIKE)
+        val allCards = listOf(neutral, liked, favorite, disliked)
         val session = SwipeSession()
         val state = DiscoverUiState(activeRunId = 1L, loading = false)
-        // The native read has already applied the effective rules; all three modes use its result.
-        for (rows in listOf(listOf(neutral, liked, disliked), listOf(neutral, disliked),
-            listOf(neutral, liked), listOf(neutral))) {
-            val search = SearchUiState().acceptRun(run, rows)
-            assertEquals(rows, discoveryMembership(state, search))
-            assertEquals(rows, currentMapMembership(state, search)?.cards)
-            session.replayLikes = true
-            assertEquals(rows, session.queue(discoveryMembership(state, search), true))
-            session.replayLikes = false
-            assertEquals(rows.filter { it.preference != Preference.LIKE }, session.queue(rows, true))
+        for ((visibility, expectedIds) in listOf(
+            DiscoveryVisibility.UNRATED to listOf(1L),
+            DiscoveryVisibility.LIKED_OR_FAVORITE to listOf(2L, 3L),
+            DiscoveryVisibility.ALL to listOf(1L, 2L, 3L),
+        )) {
+            val expected = allCards.filter { it.listingId in expectedIds }
+            val search = SearchUiState().acceptRun(run, expected)
+            assertEquals(expected, discoveryMembership(state, search))
+            assertEquals(expected, currentMapMembership(state, search)?.cards)
+            assertEquals(expected, session.queue(allCards, visibility))
             session.reset()
-            session.replayLikes = true
-            assertEquals(rows, session.queue(rows, true))
         }
         // Undo from the authoritative preference write can restore a newly neutral row.
         session.visit(SwipeStep(2, 2, Preference.NONE, Preference.LIKE))
         val step = requireNotNull(session.last)
-        assertEquals(listOf(neutral), session.queue(listOf(neutral), true))
+        assertEquals(listOf(neutral), session.queue(listOf(neutral), DiscoveryVisibility.UNRATED))
         session.undo(step)
         val restored = liked.copy(preference = Preference.NONE)
-        assertEquals(listOf(restored, neutral), session.queue(listOf(neutral, restored), true))
+        assertEquals(listOf(restored, neutral), session.queue(listOf(neutral, restored), DiscoveryVisibility.UNRATED))
     }
 
-    @Test fun visibilityReprojectionWithholdsStaleMembershipAndUnknownCountUntilConfirmed() {
+    @Test fun visibilityReprojectionWithholdsStaleMembershipUntilConfirmed() {
         val run = response(1)
         val row = card(1)
         val before = SearchUiState().acceptRun(run, listOf(row))
-        val draft = SearchDraft.from(run.query, run.local)
         val discovery = DiscoverUiState(activeRunId = 1L, loading = true)
         val pending = before.copy(activeProjectionPending = true)
         assertTrue(discoveryMembership(discovery, pending).isEmpty())
         assertEquals(null, currentMapMembership(discovery, pending))
-        assertEquals("Lokale Treffer werden aktualisiert", searchCountLabel(pending, draft, false))
         val error = pending.copy(activeCards = emptyList(), activeProjectionPending = false, activeProjectionError = "Fixture")
-        assertEquals("Lokale Treffer unbekannt", searchCountLabel(error, draft, false))
+        assertEquals(null, currentMapMembership(discovery, error))
         val confirmed = error.acceptRun(run, emptyList())
-        assertEquals("0 zuletzt lokal", searchCountLabel(confirmed, draft, false))
         assertEquals(emptyList<de.justify87.ladiesexplorer.core.DiscoveryCard>(), currentMapMembership(discovery, confirmed)?.cards)
     }
 
@@ -153,77 +154,6 @@ class SearchRunStateTest {
         assertEquals(old.response, pending.endRun("source failure").response)
     }
 
-    @Test fun previewTargetUsesSourceDraftAndCurrentEditorSessionOnly() {
-        val search = SearchUiState(city = " Dresden ")
-        val saved = SavedSearchUiState()
-        val normal = searchPreviewTarget(search, saved)!!
-        assertEquals("Dresden", normal.draft.city)
-        assertEquals(null, normal.editorSession)
-        assertEquals(normal, searchPreviewTarget(search.copy(local = search.local.copy(hideLikes = true)), saved))
-        assertFalse(normal == searchPreviewTarget(search.copy(radiusKm = 50u), saved))
-        assertEquals(null, searchPreviewTarget(search.beginRun(), saved))
-        assertEquals(null, searchPreviewTarget(search.copy(profileOpen = true), saved))
-        assertEquals(null, searchPreviewTarget(search, saved.copy(overview = true)))
-        val editor = SavedEditor("fixture", 7L, "Test", SearchDraft.from(search))
-        val editing = saved.copy(editor = editor)
-        val editorTarget = searchPreviewTarget(search, editing)!!
-        assertEquals(7L, editorTarget.editorSession)
-        assertEquals(normal.draft, editorTarget.draft)
-        assertFalse(normal == editorTarget)
-        assertFalse(editorTarget == searchPreviewTarget(search, editing.copy(editor = editor.copy(session = 8L))))
-        assertEquals(null, searchPreviewTarget(search, editing.copy(operation = SavedOperation.Write)))
-    }
-
-    @Test fun sourcePreviewAndLastLocalCountAreNeverConfusedWithAnUnknownNewDraft() {
-        val state = SearchUiState().acceptRun(response(1), listOf(card(1)))
-        val draft = SearchDraft.from(state)
-        val preview = state.copy(preview = SearchPreview(20u, true))
-        assertEquals("20 laut Quelle", searchCountLabel(preview, draft, true))
-        assertEquals("1 zuletzt lokal", searchCountLabel(preview, draft, false))
-        assertEquals("1 zuletzt lokal", searchCountLabel(state, draft, true))
-        val changed = draft.copy(city = "Dresden")
-        assertEquals("Quellzahl unbekannt", searchCountLabel(preview, changed, false))
-        assertEquals("Quellzahl unbekannt", searchCountLabel(state, draft, true, allowLastRun = false))
-        val unverified = preview.copy(preview = SearchPreview(0u, false))
-        assertEquals("Quellzahl unbekannt", searchCountLabel(unverified, changed, true))
-        val loading = state.copy(previewLoading = true)
-        assertEquals("Quellzahl wird geprüft", searchCountLabel(loading, changed, true))
-        val zero = state.copy(preview = SearchPreview(0u, true))
-        assertEquals("0 laut Quelle", searchCountLabel(zero, changed, true))
-    }
-
-    @Test fun lastLocalCountRequiresEquivalentSourceAndLocalFilters() {
-        val run = response(1).let {
-            it.copy(query = it.query.copy(filtersJson = """{"haarfarbe":["Braun","Schwarz"],"figur":["schlank"]}"""))
-        }
-        val state = SearchUiState().acceptRun(run, listOf(card(1)))
-        val draft = SearchDraft.from(state).copy(selectedFilters = mapOf(
-            "figur" to setOf("schlank"), "haarfarbe" to setOf("Schwarz", "Braun"),
-        ))
-        assertEquals("1 zuletzt lokal", searchCountLabel(state, draft, false))
-        assertEquals("Quellzahl unbekannt", searchCountLabel(state, draft.toggle("haarfarbe", "Braun"), false))
-        assertEquals("Quellzahl unbekannt", searchCountLabel(state, draft.copy(local = draft.local.copy(hideLikes = true)), false))
-    }
-
-    @Test fun latePreviewReleaseCannotCancelReplacementWithIdenticalTarget() {
-        val target = searchPreviewTarget(SearchUiState(), SavedSearchUiState())!!
-        val owner = SearchPreviewOwner()
-        val first = SearchPreviewLease(target)
-        val replacement = SearchPreviewLease(target)
-        owner.replace(first)
-        assertTrue(owner.accepts(first))
-        owner.replace(replacement)
-        assertFalse(owner.accepts(first))
-        assertFalse(owner.release(first))
-        assertTrue(owner.accepts(replacement))
-        assertTrue(owner.release(replacement))
-        assertFalse(owner.accepts(replacement))
-        owner.replace(first)
-        owner.clear()
-        assertFalse(owner.accepts(first))
-        assertFalse(owner.release(first))
-    }
-
     @Test fun partialRunReplacesPreviousResultsWithoutInventingRadiusVerification() {
         val old = SearchUiState().acceptRun(response(1), listOf(card(1))).beginRun()
         val partial = response(2, partial = true)
@@ -239,9 +169,8 @@ class SearchRunStateTest {
         val search = SearchUiState().acceptRun(response(1), rows)
         val swipe = SwipeSession().apply {
             visit(SwipeStep(1, 1))
-            replayLikes = false
         }
-        val discovery = DiscoverUiState(cards = swipe.queue(rows, true), activeRunId = 1)
+        val discovery = DiscoverUiState(cards = swipe.queue(rows, DiscoveryVisibility.UNRATED), activeRunId = 1)
         assertEquals(listOf(2L), discovery.cards.map { it.listingId })
         assertEquals(rows, discoveryMembership(discovery, search))
         // Neither a draft edit nor a cancelled replacement changes the grid's source.
@@ -252,30 +181,30 @@ class SearchRunStateTest {
     }
 
     @Test fun reprojectKeepsLoadedWindowAndUpdatedCursor() = runBlocking {
-        val next = DiscoveryCursor(false, "2026-01-01", 2)
-        val end = DiscoveryCursor(false, "2026-01-01", 4)
+        val next = DiscoveryCursor("2026-01-01", 2)
+        val end = DiscoveryCursor("2026-01-01", 4)
         val seen = mutableListOf<DiscoveryCursor?>()
         val result = readDiscoveryWindow(4) { cursor ->
             seen += cursor
             if (cursor == null) DiscoveryPage(listOf(card(1), card(2)), next)
-            else DiscoveryPage(listOf(card(3), card(4).copy(favorite = true)), end)
+            else DiscoveryPage(listOf(card(3), card(4).copy(preference = Preference.FAVORITE)), end)
         }
         assertEquals(listOf(null, next), seen)
         assertEquals(listOf(1L, 2L, 3L, 4L), result.cards.map { it.listingId })
         assertEquals(end, result.nextCursor)
-        assertTrue(result.cards.last().favorite)
+        assertEquals(Preference.FAVORITE, result.cards.last().preference)
     }
 
     @Test fun gridDecisionAndUndoUseExpectedPreferenceWithoutDeckVisit() = runBlocking {
-        val old = card(2).copy(favorite = true)
+        val old = card(2).copy(preference = Preference.FAVORITE)
         var stored = old
         val swipe = SwipeSession().apply { visit(SwipeStep(1, 1)) }
         val step = swipe.last
         var search = SearchUiState().acceptRun(response(1), listOf(card(1), old))
-        var discovery = DiscoverUiState(cards = swipe.queue(search.activeCards, true), activeRunId = 1)
+        var discovery = DiscoverUiState(cards = swipe.queue(search.activeCards, DiscoveryVisibility.ALL), activeRunId = 1)
         val project: suspend () -> Unit = {
             search = search.copy(activeCards = listOf(card(1), stored))
-            discovery = discovery.copy(cards = swipe.queue(search.activeCards, true))
+            discovery = discovery.copy(cards = swipe.queue(search.activeCards, DiscoveryVisibility.ALL))
         }
         val write: suspend (Long, Preference?, Preference) -> Preference = { listing, expected, target ->
             check(listing == stored.listingId && expected == stored.preference)
@@ -283,16 +212,15 @@ class SearchRunStateTest {
             stored = stored.copy(preference = target)
             before
         }
-        for (target in listOf(Preference.LIKE, Preference.DISLIKE)) {
+        for (target in listOf(Preference.LIKE, Preference.DISLIKE, Preference.FAVORITE)) {
             val result = writeAndProject(
-                write = { write(old.listingId, Preference.NONE, target) },
+                write = { write(old.listingId, Preference.FAVORITE, target) },
                 project = project,
             )
             assertEquals(DiscoveryMutationOutcome.Success, result)
             assertEquals(target, discoveryMembership(discovery, search).last().preference)
-            assertTrue(discoveryMembership(discovery, search).last().favorite)
             assertEquals(step, swipe.last)
-            val receipt = GridUndoReceipt(1L, old.listingId, old.personId, Preference.NONE, target)
+            val receipt = GridUndoReceipt(1L, old.listingId, old.personId, Preference.FAVORITE, target)
             val undo = writeAndProject(write = {
                 undoSwipeStep(receipt.step(), write, { old.personId }, {})
             }, project = project)
@@ -326,46 +254,229 @@ class SearchRunStateTest {
         assertTrue(nearDiscoveryEnd(47, 50))
     }
 
-    @Test fun staticCatalogIsReusedWhileUsageCountsRefreshAndErrorsRecover() = runBlocking {
+    @Test fun staticCatalogIsReusedAndErrorsRecover() = runBlocking {
         val state = MutableStateFlow(SearchUiState())
         val catalog = SourceFilterCatalog(emptyList(), emptyList())
         var catalogReads = 0
-        var frequentReads = 0
         var fail = true
         var current = true
         suspend fun refresh() = refreshSearchFilters(state, { current },
-            readCatalog = { catalogReads++; catalog },
-            readFrequent = {
-                frequentReads++
-                if (fail) error("usage failed")
-                listOf(FrequentFilter("category", "fixture", frequentReads.toUInt()))
+            readCatalog = {
+                catalogReads++
+                if (fail) error("catalog failed")
+                catalog
             })
         refresh()
         assertEquals(null, state.value.filterCatalog)
-        assertEquals("usage failed", state.value.filterError)
-        fail = false
-        refresh()
-        assertEquals(catalog, state.value.filterCatalog)
-        assertEquals(null, state.value.filterError)
-        refresh()
-        assertEquals(2, catalogReads)
-        assertEquals(3, frequentReads)
-        assertEquals(3u, state.value.frequentFilters.single().count)
-        fail = true
-        refresh()
-        assertEquals(catalog, state.value.filterCatalog)
-        assertEquals("usage failed", state.value.filterError)
+        assertEquals("catalog failed", state.value.filterError)
         fail = false
         current = false
         refresh()
-        assertEquals("usage failed", state.value.filterError)
-        assertEquals(3u, state.value.frequentFilters.single().count)
+        assertEquals(null, state.value.filterCatalog)
+        assertEquals("catalog failed", state.value.filterError)
         current = true
         refresh()
-        assertEquals(2, catalogReads)
-        assertEquals(6, frequentReads)
-        assertEquals(6u, state.value.frequentFilters.single().count)
+        assertEquals(catalog, state.value.filterCatalog)
         assertEquals(null, state.value.filterError)
+        refresh()
+        assertEquals(3, catalogReads)
     }
 
+    @Test fun lastSearchLoadsWhenAllowedAndAlwaysMarksStateReady() = runBlocking {
+        val saved = SavedSearchDefinition(
+            query = SearchRequest("Dresden", 50u, "", 21u, 45u, 150u, 185u, """{"figur":["schlank"]}"""),
+            local = defaultLocalVisibility().copy(videoOnly = true),
+        )
+        val fresh = MutableStateFlow(SearchUiState(lastSearchReady = false))
+        assertTrue(loadLastSearchDraft(fresh, { saved }, { true }))
+        assertTrue(fresh.value.lastSearchReady)
+        assertEquals("Dresden", fresh.value.city)
+        assertEquals(50u, fresh.value.radiusKm)
+        assertEquals(setOf("schlank"), fresh.value.selectedFilters["figur"])
+        assertTrue(fresh.value.local.videoOnly)
+
+        val edited = MutableStateFlow(SearchUiState(city = "Berlin", lastSearchReady = false))
+        assertFalse(loadLastSearchDraft(edited, { saved }, { false }))
+        assertTrue(edited.value.lastSearchReady)
+        assertEquals("Berlin", edited.value.city)
+
+        val failed = MutableStateFlow(SearchUiState(city = "Leipzig", lastSearchReady = false))
+        assertFalse(loadLastSearchDraft(failed, { error("io") }, { true }))
+        assertTrue(failed.value.lastSearchReady)
+        assertEquals("Leipzig", failed.value.city)
+    }
+
+    @Test fun persistLastSearchForwardsDefinitionSuppressesIoErrorAndRethrowsCancellation() = runBlocking {
+        val query = SearchRequest("Dresden", 30u, "", 18u, 60u, 140u, 200u, "{}")
+        val local = defaultLocalVisibility()
+        var recorded: SavedSearchDefinition? = null
+        persistLastSearch(query, local) { q, l ->
+            SavedSearchDefinition(q, l).also { recorded = it }
+        }
+        assertEquals(SavedSearchDefinition(query, local), recorded)
+        persistLastSearch(query, local) { _, _ -> error("disk full") }
+        var cancelled = false
+        try {
+            persistLastSearch(query, local) { _, _ -> throw CancellationException("cancelled") }
+        } catch (_: CancellationException) {
+            cancelled = true
+        }
+        assertTrue(cancelled)
+    }
+
+    @Test fun searchEditableTracksLastSearchReadyAndActivePane() {
+        val ready = SearchUiState(lastSearchReady = true)
+        val saved = SavedSearchUiState()
+        assertTrue(searchEditable(ready, saved))
+        assertFalse(searchEditable(ready.copy(lastSearchReady = false), saved))
+        assertFalse(searchEditable(ready.beginRun(), saved))
+        assertFalse(searchEditable(ready, saved.copy(overview = true)))
+    }
+
+    private fun pageStep(
+        id: Long,
+        currentPage: UInt,
+        totalPages: UInt,
+        hasMore: Boolean,
+        partial: Boolean = false,
+    ) = SearchPageStep(
+        response = response(id, partial = partial).copy(
+            serverCount = 3u,
+            totalPages = totalPages,
+            fetchedPages = currentPage,
+            radiusVerified = true,
+        ),
+        currentPage = currentPage,
+        totalPages = totalPages,
+        hasMore = hasMore,
+    )
+
+    @Test fun pagedSearchOpensDiscoveryAfterPageOneTracksProgressAndKeepsOrder() = runBlocking {
+        val pages = ArrayDeque(listOf(
+            pageStep(2L, 1u, 3u, hasMore = true) to listOf(card(1)),
+            pageStep(2L, 2u, 3u, hasMore = true) to listOf(card(1), card(2)),
+            pageStep(2L, 3u, 3u, hasMore = false) to listOf(card(1), card(2), card(3)),
+        ))
+        var closed = false
+        var currentCards = emptyList<de.justify87.ladiesexplorer.core.DiscoveryCard>()
+        val session = object : SearchSessionClient {
+            override suspend fun fetchFirstPage(): SearchPageStep =
+                pages.removeFirst().let { (step, cards) -> currentCards = cards; step }
+            override suspend fun fetchNextPage(): SearchPageStep =
+                pages.removeFirst().let { (step, cards) -> currentCards = cards; step }
+            override suspend fun finishPartial(): SearchPageStep = error("unexpected finishPartial")
+            override fun close() { closed = true }
+        }
+        val swipe = SwipeSession()
+        var state = SearchUiState().beginRun()
+        val progress = mutableListOf<String?>()
+        val events = mutableListOf<Long>()
+        val ok = runPagedSearch(
+            session = session,
+            accepted = { true },
+            onFirstPage = { step ->
+                swipe.reset()
+                state = state.acceptPageStep(step, currentCards, openDiscovery = true)
+                progress += searchProgressLabel(state)
+                events += state.openDiscoveryEvent
+                assertEquals(listOf(1L), swipe.queue(state.activeCards, DiscoveryVisibility.UNRATED).map { it.listingId })
+                // Simulate the user swiping card 1 while pages 2 and 3 load.
+                swipe.visit(SwipeStep(1L, 1L))
+            },
+            onNextPage = { step ->
+                state = state.acceptPageStep(step, currentCards)
+                progress += searchProgressLabel(state)
+                events += state.openDiscoveryEvent
+                val expectedTail = if (step.currentPage == 2u) listOf(2L) else listOf(2L, 3L)
+                assertEquals(expectedTail, swipe.queue(state.activeCards, DiscoveryVisibility.UNRATED).map { it.listingId })
+            },
+            onPartial = { error("unexpected partial") },
+            onFirstPageError = { error("unexpected error") },
+            onPageError = { error("unexpected page error") },
+        )
+        assertTrue(ok)
+        assertTrue(closed)
+        assertEquals(listOf("Seite 1 von 3", "Seite 2 von 3", null), progress)
+        assertEquals("Seite 3 von 3", searchProgressLabel(state.copy(loadingPages = true)))
+        assertEquals(listOf(1L, 1L, 1L), events)
+        assertEquals(listOf(1L, 2L, 3L), state.activeCards.map { it.listingId })
+        assertFalse(state.isSearching)
+        assertEquals(null, searchPartialLabel(state.response))
+    }
+
+    @Test fun pagedSearchCancelAfterSecondPageKeepsPartialVisibleAndFormatsLabel() = runBlocking {
+        var accepted = true
+        var finishCalls = 0
+        var closed = false
+        var currentCards = listOf(card(1))
+        val session = object : SearchSessionClient {
+            override suspend fun fetchFirstPage(): SearchPageStep = pageStep(5L, 1u, 3u, hasMore = true)
+            override suspend fun fetchNextPage(): SearchPageStep {
+                currentCards = listOf(card(1), card(2))
+                accepted = false
+                return pageStep(5L, 2u, 3u, hasMore = true)
+            }
+            override suspend fun finishPartial(): SearchPageStep {
+                finishCalls++
+                return pageStep(5L, 2u, 3u, hasMore = false, partial = true)
+            }
+            override fun close() { closed = true }
+        }
+        var state = SearchUiState().beginRun()
+        val seenLabels = mutableListOf<String?>()
+        val ok = runPagedSearch(
+            session = session,
+            accepted = { accepted },
+            onFirstPage = { step ->
+                state = state.acceptPageStep(step, currentCards, openDiscovery = true)
+                seenLabels += searchProgressLabel(state)
+            },
+            onNextPage = { error("cancelled page must finalize partial") },
+            onPartial = { step ->
+                state = state.acceptPageStep(step, currentCards)
+            },
+            onFirstPageError = { error("unexpected error") },
+            onPageError = { error("unexpected page error") },
+        )
+        assertTrue(ok)
+        assertTrue(closed)
+        assertEquals(1, finishCalls)
+        assertEquals(listOf("Seite 1 von 3"), seenLabels)
+        assertEquals(listOf(1L, 2L), state.activeCards.map { it.listingId })
+        assertFalse(state.isSearching)
+        assertEquals(true, state.response?.partial)
+        assertEquals("Teilergebnis (2 von 3 Seiten)", searchPartialLabel(state.response))
+    }
+
+    @Test fun pagedSearchFirstPageErrorPreservesPreviousResult() = runBlocking {
+        var finishCalls = 0
+        var closed = false
+        val session = object : SearchSessionClient {
+            override suspend fun fetchFirstPage(): SearchPageStep = error("boom")
+            override suspend fun fetchNextPage(): SearchPageStep = error("unexpected")
+            override suspend fun finishPartial(): SearchPageStep {
+                finishCalls++
+                error("must not finalize")
+            }
+            override fun close() { closed = true }
+        }
+        val previous = response(1L)
+        var state = SearchUiState().acceptRun(previous, listOf(card(1))).beginRun()
+        val ok = runPagedSearch(
+            session = session,
+            accepted = { true },
+            onFirstPage = { error("unexpected") },
+            onNextPage = { error("unexpected") },
+            onPartial = { error("unexpected") },
+            onFirstPageError = { err -> state = state.endRun(err.message) },
+            onPageError = { error("unexpected") },
+        )
+        assertFalse(ok)
+        assertTrue(closed)
+        assertEquals(0, finishCalls)
+        assertEquals(previous, state.response)
+        assertEquals(listOf(1L), state.activeCards.map { it.listingId })
+        assertEquals("boom", state.error)
+        assertFalse(state.isSearching)
+    }
 }

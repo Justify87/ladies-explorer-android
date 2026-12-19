@@ -73,7 +73,7 @@ internal typealias PricePanel = ProfileRecordPanel<PriceOverview>
 internal typealias PriceEdit = ProfileRecordEdit<PriceList, PriceListDraft>
 
 internal class PriceEditor(
-    current: (ProfileIdentityToken) -> Boolean,
+    current: (ProfileReadModel) -> Boolean,
     read: suspend (Long, Long) -> PriceOverview,
     submit: (PriceEdit, PriceListValues?) -> Unit,
     canBegin: () -> Boolean = { true },
@@ -110,7 +110,7 @@ internal fun PriceEditorDialog(editor: PriceEditor) {
         }
         TextButton(enabled = enabled, onClick = { change { it.addItem() } }) { Text("Preisposition hinzufügen") }
         ProfileListingAssociation(d.listingId, enabled) { checked ->
-            change { it.copy(listingId = if (checked) edit.expected?.values?.listingId ?: edit.token.listingId else null) }
+            change { it.copy(listingId = if (checked) edit.expected?.values?.listingId ?: edit.profile.profile.listingId else null) }
         }
     }
 }
