@@ -54,38 +54,16 @@ Aktiver Plan nach [AGENTS §1](../AGENTS.md#1-work-order--und-sitzungsregeln-ver
 
 | Meilenstein | WOs | Ergebnis |
 | --- | --- | --- |
-| M2 Architektur | 04–06 | einfaches Schreibmodell, kleine ViewModels |
 | M3 Kernflows | 07–11 | Bewerten, Sichtbarkeit, Suche, Neuigkeiten |
 | M4 Beobachten und Profil | 12–14 | Hintergrundprüfung, Profil, Zusammenführen |
 | M5 Karte | 15–16 | Nähe, Häufungen |
 | M6 Einstellungen und Feinschliff | 17–20 | flache Einstellungen, Speicher, Fehler, Design-Durchgang |
 
-Abhängigkeiten: WO-04 → WO-05 → WO-06 → alle UI-WOs ab WO-07. WO-07 → WO-08. WO-09 → WO-10. WO-11 → WO-12. WO-15 → WO-16. WO-17 → WO-18. WO-20 zuletzt.
+Abhängigkeiten: Alle UI-WOs ab WO-07 setzen M2 voraus. WO-07 → WO-08. WO-09 → WO-10. WO-11 → WO-12. WO-15 → WO-16. WO-17 → WO-18. WO-20 zuletzt.
 
 ## 4. Work Orders
 
 Gemeinsame Grenzen aller WOs: keine realen Quellzugriffe in Tests, keine privaten Daten in Git, keine abgeschwächten Assertions/Timeouts; neue Abhängigkeiten nur, wo der WO sie nennt. Lesebudget nach [AGENTS §2](../AGENTS.md#2-kontext-und-delegation-verbindlich). UI-WOs gestalten jeden berührten Bildschirm gleich nach dem Designsystem aus DESIGN (WO-01); WO-20 gleicht nur Reste an. Rückgabe < 150 Wörter: Status, Commit-SHA, geänderte Pfade, Befunde.
-
-### WO-04 — Rust: einfaches Schreibmodell (M2)
-
-- **Ziel:** Rust-Core führt alle Schreibvorgänge seriell aus; FFI-Schreibfunktionen verlangen keine erwarteten Fachwerte mehr außer bei Swipe-Undo und Zusammenführen.
-- **Bereiche:** `rust/ladies-core/src/lib.rs`, `operation.rs`, `discovery.rs`, `saved_search.rs`, `identity.rs`, `profile_detail.rs`; Kotlin-Aufrufer nur so weit, dass es kompiliert (`core/CoreStore.kt`, `ui/MainViewModel.kt`).
-- **Auftrag:** Erwartungs-/Revisionsparameter (Owner, Präferenz, Favorit, Notiz, Generation) aus Schreib-APIs entfernen; eine Schreibsperre bzw. Warteschlange um die Verbindung; `RequestControl`-Cancel nur für lange Quellläufe behalten. Abgelöste Fehlervarianten und Tests entfernen.
-- **Abnahme:** `(cd rust && cargo test --workspace --locked)` grün; Kotlin kompiliert (CI `scope=android`); keine Erwartungsparameter außerhalb Undo/Merge (`rg -n expected rust/ladies-core/src` belegt).
-
-### WO-05 — Kotlin: Admission, Drain und Generationen entfernen (M2)
-
-- **Ziel:** UI-Aktionen schreiben direkt über CoreStore und laden danach den betroffenen Zustand neu; keine Tokens, Generationen oder Drain-Logik außer Swipe-Undo.
-- **Bereiche:** `ui/MainViewModel.kt`, `ui/*State.kt`, `ui/StandaloneProfileOperations.kt`, `ui/SwipeProjectionInvalidation.kt`, `ui/ProfileNoteState.kt`, `ui/ProfilePreferenceOperation.kt`, zugehörige Tests unter `app/src/test`.
-- **Auftrag:** Pro Aktion: `viewModelScope.launch { core.write(); reload() }`; laufende Suche abbrechbar über `Job.cancel()`. Notizen automatisch speichern (Debounce ~800 ms, letzte Eingabe gewinnt), Konfliktdialoge entfernen (F13). Abgelöste Klassen, Tests und Kommentare löschen.
-- **Abnahme:** `./gradlew :app:testDebugUnitTest -Pladies.abis=arm64-v8a` grün (CI `scope=android`); `rg -n 'Generation|Drain|Admission|Token' app/src/main` ohne Treffer außer Swipe-Undo.
-
-### WO-06 — MainViewModel nach Bereichen aufteilen (M2)
-
-- **Ziel:** Je Bereich ein ViewModel (Suche, Entdecken, Gespeichert, Profil, Karte, Einstellungen); keines > 400 Zeilen.
-- **Bereiche:** `ui/MainViewModel.kt`, `ui/LadiesApp.kt`, `ui/AppShell.kt`, `ui/ShellRoute.kt`, betroffene Tests.
-- **Auftrag:** Verhaltensgleich aufteilen; gemeinsamer Zustand (aktuelle Ergebnismenge, Bewertungen) über ein schmales gemeinsames Repository auf CoreStore statt Querverweisen zwischen ViewModels. `MainViewModel` entfällt.
-- **Abnahme:** JVM-Tests grün (CI `scope=android`); `MainViewModel.kt` gelöscht; `wc -l app/src/main/java/**/ui/*ViewModel.kt` je ≤ 400.
 
 ### WO-07 — Bewertung: Nein / Gefällt / Favorit, Überspringen (M3)
 
