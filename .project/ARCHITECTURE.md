@@ -47,7 +47,7 @@ Codepfade: [Android](../app/src/main/java/de/justify87/ladiesexplorer), [Rust](.
 
 ### Identität und Quellenhoheit
 
-Person ist die kanonische Identität gemäß [PRODUCT](PRODUCT.md#personen-identität-und-historie).
+Person ist die kanonische Identität gemäß [PRODUCT](PRODUCT.md#5-personen-identität-und-historie).
 - `(source, external_profile_id)` und `(source, external_listing_id)` sind eindeutig; Zuordnungen nicht stillschweigend verändern.
 - Quellsnapshots, Beobachtungen und Nutzerzustand getrennt persistieren.
 
@@ -67,7 +67,7 @@ Person ist die kanonische Identität gemäß [PRODUCT](PRODUCT.md#personen-ident
 
 ### SQLite-Vertrag
 
-- **Ablage/Identität:** App-private Datenbank `filesDir/ladies.sqlite`; `user_version = 3` und `application_id = 0x4C445850` (LDXP). Eigenständiger Android-Datenbestand ohne nutzerseitige Übernahme gemäß [PRODUCT](PRODUCT.md#produktziel-und-grenzen).
+- **Ablage/Identität:** App-private Datenbank `filesDir/ladies.sqlite`; `user_version = 3` und `application_id = 0x4C445850` (LDXP). Eigenständiger Android-Datenbestand ohne nutzerseitige Übernahme gemäß [PRODUCT](PRODUCT.md#1-produktziel-und-grenzen).
 - **Schemafreigabe:** Installation und interne Schemaentwicklung transaktional vor Store-Freigabe. Bestehende native v1/v2/v3 müssen dem jeweiligen kanonischen Schema entsprechen; interne Migration auf v3 einschließlich Tabellen, Indizes, Triggern und Fremdschlüsselprüfung vor Commit validieren.
 - **Ungültige Schemata:** Fremde IDs, unerwartete unversionierte Tabellen, Schemaabweichungen oder unbekannte neuere Versionen erzeugen typisierte Fehler. Die exakt bekannte Demo mit `scaffold_notes` ist ein unterstützter technischer Migrationsfall; echte Nutzerdaten nicht implizit löschen.
 - **Connection:** `foreign_keys=ON` je Verbindung; Rust-Mutex schützt die Connection. Öffentliche Mutationen nutzen parametrisierte SQL-Anweisungen und Transaktionen.
@@ -89,7 +89,7 @@ Person ist die kanonische Identität gemäß [PRODUCT](PRODUCT.md#personen-ident
 
 **Expliziter Merge / native Commit-Autorität:**
 1. Gemeinsamer Identitätsvorgang bindet Listing, erwarteten Source-Owner, gerenderten Kontext und Kandidat. UI-Admission schützt betroffene ungespeicherte Entwürfe.
-2. Rust validiert Owner und aktuelle Evidenz in **derselben Transaktion**. Widersprüchliche explizite LIKE-/DISLIKE- oder `repeat_interest`-Werte verhindern den Merge atomar; weitere Fachbedingungen: [PRODUCT](PRODUCT.md#personen-identität-und-historie).
+2. Rust validiert Owner und aktuelle Evidenz in **derselben Transaktion**. Widersprüchliche explizite LIKE-/DISLIKE- oder `repeat_interest`-Werte verhindern den Merge atomar; weitere Fachbedingungen: [PRODUCT](PRODUCT.md#5-personen-identität-und-historie).
 3. `NONE` beziehungsweise `UNKNOWN` übernehmen den bekannten Wert; Favoriten werden per OR vereinigt und nichtleere gespeicherte Notizen zusammengeführt. Nutzerzustand, Inserate, Quellprofile, Kennungen, Begegnungen und Historie bleiben erhalten; historische Personen-IDs in `identity_events` bestehen fort.
 4. Nach bestätigt erfolgreichem Commit betroffene lokale Projektionen, Entwürfe, Dialoge und Swipe-Slots invalidieren beziehungsweise neu lesen. Ein durch Lifecycle-Stop widerrufener, weiterhin geöffneter Detailkontext übernimmt den bestätigten neuen Owner beim Commit und liest bei Resume lokal; ein durch Back geschlossener Kontext bleibt geschlossen. Bei anschließendem Readfehler die Mutation **nicht** wiederholen.
 
@@ -111,7 +111,7 @@ Alle app-internen HTTP(S)-Anfragen an ladies.de, APIs, Subdomains und zugehörig
 - Explizites Nullsignal beziehungsweise behandelter erster HTTP-404-Fall: `partial=false`, `radius_verified=false`. Weder daraus noch aus unbestätigter Radiusangabe einen bestätigten Delta-Nulltreffer ableiten.
 - Fehlende Radiusangabe regulärer Seiten: `partial=true`, `radius_verified=false`, `distance_searched=NULL`.
 - Radiusabweichung auf Seite 1: Fehler; später: Teilresultat.
-- Reguläre Pagination verwendet die belegte Quellseitenzahl; ohne diese höchstens einen Seite-2-Probeabruf, um sie zu bestimmen. Abweichende `currentPage`, widersprüchliche Seiten-/Count-Metadaten, ausbleibender Fortschritt (keine neue Anzeigen-ID), fehlende erwartete Folgeseite oder erreichte interne Request-Schutzgrenze ergeben `partial`. Da jede weitere reguläre Seite mindestens eine neue Anzeigen-ID liefern muss, begrenzt ein belegter `advertCount` die Abrufe zusätzlich auf Count plus eine mögliche Übergangsseite. 1.024 Seiten sind ein defensiver interner Notstopp für unplausibel große, untrusted Metadaten, keine behauptete Quellgrenze oder konfigurierbare Nutzereinstellung. Erkannter Radiusübergang ist nur bei bestätigter Vollständigkeit ein reguläres Ende. Fachliche Folgen: [PRODUCT](PRODUCT.md#suche-und-filter).
+- Reguläre Pagination verwendet die belegte Quellseitenzahl; ohne diese höchstens einen Seite-2-Probeabruf, um sie zu bestimmen. Abweichende `currentPage`, widersprüchliche Seiten-/Count-Metadaten, ausbleibender Fortschritt (keine neue Anzeigen-ID), fehlende erwartete Folgeseite oder erreichte interne Request-Schutzgrenze ergeben `partial`. Da jede weitere reguläre Seite mindestens eine neue Anzeigen-ID liefern muss, begrenzt ein belegter `advertCount` die Abrufe zusätzlich auf Count plus eine mögliche Übergangsseite. 1.024 Seiten sind ein defensiver interner Notstopp für unplausibel große, untrusted Metadaten, keine behauptete Quellgrenze oder konfigurierbare Nutzereinstellung. Erkannter Radiusübergang ist nur bei bestätigter Vollständigkeit ein reguläres Ende. Fachliche Folgen: [PRODUCT](PRODUCT.md#2-suche-und-filter).
 
 **Filter und Vorschau:**
 - Filterkatalog kanonisiert Gruppen, Aliase und Slugs; Orts-API-Schlüssel case-insensitiv mit lokalem Slug-Fallback.
@@ -125,7 +125,7 @@ Alle app-internen HTTP(S)-Anfragen an ladies.de, APIs, Subdomains und zugehörig
 - Vorhandene HTML-ID gegen erwartete ID prüfen. Relative, protokollrelative und CSS-Medienreferenzen auflösen, Reihenfolge bewahren; A- vor F-Variante derselben Foto-ID, Revisionsparameter sowie 18+-/Sterne-Marker erhalten.
 - Such-/API-/Profilstruktur und CDN-Varianten durch frühere lokale HARs und synthetische Regressionen belegt. Keine frische Sitzung/Alters-/Cloudflare-Freigabe daraus ableiten. Selektoren und Klassifikationen nur mit neuer Evidenz ändern; keine privaten HARs in Git.
 
-**Statuschecks:** Statusantworten und Delta-Commit verwenden Owner-/Versionsprüfungen unter [Gespeicherte Personen und Suchen](#gespeicherte-personen-und-suchen). Statusbatch sequenziell, mit 350 ms Pause und Cancel bei Navigation/`ON_STOP` oder Aktion; keine Inhalts-/Archivoperation. Fachliche Statussemantik in [PRODUCT](PRODUCT.md#gespeicherte-personen).
+**Statuschecks:** Statusantworten und Delta-Commit verwenden Owner-/Versionsprüfungen unter [Gespeicherte Personen und Suchen](#gespeicherte-personen-und-suchen). Statusbatch sequenziell, mit 350 ms Pause und Cancel bei Navigation/`ON_STOP` oder Aktion; keine Inhalts-/Archivoperation. Fachliche Statussemantik in [PRODUCT](PRODUCT.md#6-gespeicherte-personen).
 
 ### Persistentes Archiv und Anzeige
 
@@ -152,7 +152,7 @@ Alle app-internen HTTP(S)-Anfragen an ladies.de, APIs, Subdomains und zugehörig
 - Der Suchabbruch aus Filtern, Grid und Swipe bindet die gerenderte Ansichtsgeneration und die native Vorgangs-ID des laufenden Suchversuchs, bei Swipe zusätzlich die sichtbare Swipe-Session. Nur die aktuelle sichtbare, noch nicht abbrechende Suche darf den nativen Abbruch signalisieren. Der neue Suchstart widerruft alte Abbruch-Callbacks auch nach Fehler oder Abbruch; Lifecycle-Cleanup und native Drain-Grenze bleiben unabhängig.
 - Die Grid-/Karten-Schnellwahl bindet die gerenderte Oberfläche, Ansichtsgeneration und den ausgeführten Run, ohne aktiven Run den gerenderten Entwurf. Veraltete Callbacks erreichen keinen neuen Quellabruf; der Beginn eines Suchlaufs widerruft alte Aktionen auch bei Fehler oder Abbruch. Alle Modi nutzen denselben Suchpfad.
 - Die reguläre Suche liefert über UniFFI ausschließlich Laufmetadaten (`SearchResponse`); gespeicherte Suchläufe melden Erfolg oder Fehler, ihre Karten und Delta-Verarbeitung bleiben nativ. Rust liefert `activeSearchCards` in Positions-/ID-Reihenfolge mit aktuellen Owner-/Präferenz-/Favoritenzuordnungen. Grid liest diese aktive Ergebnismenge, **nicht** die bereits konsumierte Swipe-Queue. Die zwei globalen Ausblendungen gehören wie Replay-Likes zu den lokalen Android-Explorer-Einstellungen. `CoreStore` liest sie beim Start unabhängig vom Suchstandard; `GlobalResultVisibility.effective` kombiniert sie per ODER mit `SearchResponse.local` vor dem nativen Mitgliedschaftsread. Initialer Run, lokale Reprojektion und Run-bezogener Filtermatch nutzen dieselbe Kombination; der native `LocalVisibility`-Vertrag bleibt maßgeblich. Keine Änderung der gespeicherten Definitionen, Run-Filter, SavedPeople- oder SavedSearch-Projektionen. Ein zugelassener Einstellungswechsel widerruft alte Deck-/Aktionsgenerationen und löst die vorhandene lokale Reprojektion einschließlich Kartenmitgliedschaft aus; keine erneute Quellsuche. Beim Wechsel der globalen Regel ist der aktive Ergebnisbestand bis zur gültigen lokalen Publikation nicht sichtbar oder für Profilöffnungen zugelassen. Readfehler melden unbekannte lokale Treffer statt eines bestätigten Null-Counts.
-- Neutraler Startbestand verwendet Präferenz `NONE`; `DiscoverUiState.localCards` hält das lokal geladene Mitgliedschaftsfenster unabhängig von der Deck-Traversierung. `discoveryMembership` ist der gemeinsame Zugriff für die drei Modi. Ein expliziter Grid-/Karteneinstieg fokussiert das gültige Listing im bestehenden `SwipeSession` ohne künstliche Entscheidung oder Reset. Im aktiven Run bestimmen natives Filterergebnis, sessionlokale Traversierung und Replay-Likes-Policy gemeinsam zulässige Swipe-Karten. Fachvertrag: [PRODUCT](PRODUCT.md#entdecken-und-entscheidungen).
+- Neutraler Startbestand verwendet Präferenz `NONE`; `DiscoverUiState.localCards` hält das lokal geladene Mitgliedschaftsfenster unabhängig von der Deck-Traversierung. `discoveryMembership` ist der gemeinsame Zugriff für die drei Modi. Ein expliziter Grid-/Karteneinstieg fokussiert das gültige Listing im bestehenden `SwipeSession` ohne künstliche Entscheidung oder Reset. Im aktiven Run bestimmen natives Filterergebnis, sessionlokale Traversierung und Replay-Likes-Policy gemeinsam zulässige Swipe-Karten. Fachvertrag: [PRODUCT](PRODUCT.md#3-entdecken-und-entscheidungen).
 
 **Entscheidung:**
 - `SwipeSession` hält Traversierung/Undo-Records, keinen zweiten fachlichen Store.
@@ -251,7 +251,7 @@ Alle app-internen HTTP(S)-Anfragen an ladies.de, APIs, Subdomains und zugehörig
 4. Nur bestätigte Beobachtungen – einschließlich gültiger Suchkarten als positiver `ACTIVE`-Beleg – aktualisieren Status und Statuszeit; Status-only schreibt Beobachtung und bei bestätigtem Wechsel ein Ereignis, aber keine Inhalts-/Personenreihenfolge oder Medieningestion.
 5. `SavedPeopleState` hält Fenster und sequenziellen Statusablauf. Der gerenderte Abbruch bindet die Statusversuchs-ID und Ansichtsgeneration; nur der sichtbare, laufende und noch nicht abbrechende Versuch ist zulässig. Navigation/`ON_STOP` cancelt unabhängig davon; bereits gespeicherte Teilergebnisse bleiben und werden lokal reprojiziert.
 
-Fachliche Fälle/Fehler: [PRODUCT](PRODUCT.md#gespeicherte-personen).
+Fachliche Fälle/Fehler: [PRODUCT](PRODUCT.md#6-gespeicherte-personen).
 
 ### Gespeicherte Suchen
 
@@ -274,7 +274,7 @@ Fachliche Fälle/Fehler: [PRODUCT](PRODUCT.md#gespeicherte-personen).
 - Lokale Profilmetadaten und Suchübersicht zusammen mit dem Ergebnisfenster kohärent unter derselben Connection-Sperre projizieren. Nachladen liest ein größeres Präfix derselben Such-ID, geordnet nach Position und Result-Key; ein zusätzlicher Treffer signalisiert weitere Ergebnisse. Die Quittierung bindet die prozesslokale SQLite-`total_changes`-Revision, **nicht** die Profilrevision.
 - Nach relevantem nativen Abschluss sichtbare Ergebnisfenster und die sichtbare Suchübersicht lokal aktualisieren; unsichtbare Projektionen als dirty markieren. Die Übersicht im Editor erst bei Rückkehr neu lesen; ein kohärenter Ergebnisread aktualisiert auch die Übersicht. Änderungen während eines Reads zusammenfassen.
 - List-/Window-/Actionfehler unabhängig halten. Manuelle und automatische Pagination sowie expliziter Retry/Reload binden die gerenderte Fensterinstanz und Aktionsgeneration; UI-Admission verlangt sichtbare, nicht beschäftigte und nicht dirty Ergebnisansicht. Pagination benötigt zusätzlich ein geladenes Fenster mit weiteren Treffern. Retry liest die bestehende Fenstertiefe, auch nach einem fehlgeschlagenen Read.
-- Explizites Ack nach [PRODUCT](PRODUCT.md#gespeicherte-suchen) bindet die **gerenderte Revision, Listen- oder Ergebnisansicht und deren Aktionsgeneration**; Ergebnis-Acks binden zusätzlich die konkrete Fensterinstanz. UI-Admission verwirft überholte Klicks nach Navigation, Read, Dialog und Lifecycle-Wechsel; Rust-CAS verhindert ein Ack gegen eine inzwischen neuere Revision. Bei Fehler neu lesen, nie den Write automatisch wiederholen.
+- Explizites Ack nach [PRODUCT](PRODUCT.md#7-gespeicherte-suchen) bindet die **gerenderte Revision, Listen- oder Ergebnisansicht und deren Aktionsgeneration**; Ergebnis-Acks binden zusätzlich die konkrete Fensterinstanz. UI-Admission verwirft überholte Klicks nach Navigation, Read, Dialog und Lifecycle-Wechsel; Rust-CAS verhindert ein Ack gegen eine inzwischen neuere Revision. Bei Fehler neu lesen, nie den Write automatisch wiederholen.
 - Bereits zugelassene Ack-Operation darf nach `ON_STOP` bis zum tatsächlichen Abschluss drainieren. Weitere gemeinsame Grenzen: [Operationsmodell](#operations--und-konsistenzmodell).
 
 ## Operations- und Konsistenzmodell
@@ -325,7 +325,7 @@ Datenhoheit, Gültigkeit gerenderter Aktionen/UI-Admission und tatsächliches Op
 - HAR 1.2 verwendet reale aggregierte Zeiten und `_diagnostics` für Auslassungen, Fehler und finale URL.
 - Cookies/Auth-/Token-Header, sensitive Queryparameter, URL-Credentials sowie Fehler-URLs, Redirect/Referer maskieren. Auch maskierte Textantworten können sensibel sein.
 - Export per SAF; FileProvider nur für unveränderliche app-private Cache-Snapshots, Original nicht zugänglich. Snapshots älter als 48 h beim nächsten Export löschen.
-- Capture-Modi: [PRODUCT](PRODUCT.md#einstellungen-und-lokale-diagnose). Analyse: [README](../README.md#lokale-diagnose).
+- Capture-Modi: [PRODUCT](PRODUCT.md#9-einstellungen-und-lokale-diagnose). Analyse: [README](../README.md#lokale-diagnose).
 
 ## Karte und Sicherheitsgrenzen
 
