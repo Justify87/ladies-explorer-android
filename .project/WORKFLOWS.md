@@ -43,7 +43,13 @@ Einzige maßgebliche Quelle für PR-Lebenszyklus, CI-Iteration und Merge-Gate. I
 
 ## 4. Distribution
 
-Keine. Es gibt keinen Release-Workflow und keine automatische APK-Verteilung; begründet in [DECISIONS](DECISIONS.md). Manuelle APK-Builds per `workflow_dispatch` (auch auf `main` zur Cache-Pflege) bleiben möglich.
+Release per `workflow_dispatch` von `Release` auf `main` (Entscheidung: [DECISIONS](DECISIONS.md)):
+
+1. `tools/release_version.py` ermittelt die Version aus dem jüngsten Tag `vX.Y.Z`: `type!:`/`BREAKING CHANGE` → major, `feat:` → minor, sonst patch (optionales Präfix `wo-<id>: `); Input `bump` überschreibt. Ohne Tag: `0.1.0`. `versionCode = major*10000 + minor*100 + patch`. Ohne Commits seit dem Tag bricht der Lauf ab.
+2. Build von `assembleRelease` (arm64) mit `ladies.versionName`/`ladies.versionCode`; signiert nur mit den Secrets `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`, sonst unsigniert.
+3. Erst nach erfolgreichem Build: Tag `vX.Y.Z` auf dem Lauf-Commit und GitHub-Release als **Draft und Prerelease** mit APK und generierten Notizen. Veröffentlichen erfolgt manuell durch den Eigentümer, frühestens nach [ROADMAP L01](ROADMAP.md#l01--lizenzklärung).
+
+Der Release-Lauf führt keine Tests aus; Grundlage ist ein `main`-Stand mit grünem PR-Gate (§3). Manuelle Debug-APK-Builds per `android.yml` bleiben möglich.
 
 ## 5. Work Orders und unabhängige Prüfung
 

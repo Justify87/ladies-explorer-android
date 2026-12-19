@@ -115,6 +115,7 @@ jobs:
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: |
           python3 -m unittest discover -s tools -p test_check_architecture.py
+          python3 -m unittest discover -s tools -p test_release_version.py
           python3 tools/check_architecture.py
 
       - name: Generate synthetic M05 reference
