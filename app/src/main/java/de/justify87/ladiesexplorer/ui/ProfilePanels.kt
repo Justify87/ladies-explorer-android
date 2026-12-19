@@ -648,9 +648,8 @@ private fun ComparisonDialog(panels: ProfilePanels, active: Boolean) {
     LaunchedEffect(panels, active) { if (!active) panels.closeComparison() }
     if (!active) return
     if (!panels.comparing && panels.comparison == null && panels.comparisonError == null) return
-    val generation = panels.comparisonGeneration
     AlertDialog(
-        onDismissRequest = { panels.dismissComparison(generation) },
+        onDismissRequest = { panels.closeComparison() },
         title = { Text("Snapshot-Vergleich") },
         text = {
             androidx.compose.foundation.lazy.LazyColumn(verticalArrangement = Arrangement.spacedBy(ShellMetrics.inset)) {
@@ -667,7 +666,7 @@ private fun ComparisonDialog(panels: ProfilePanels, active: Boolean) {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { panels.dismissComparison(generation) }) { Text("Schließen") } },
+        confirmButton = { TextButton(onClick = { panels.closeComparison() }) { Text("Schließen") } },
     )
 }
 
@@ -871,11 +870,10 @@ private fun FactsStatus(panels: ProfilePanels, busy: Boolean, isCurrent: () -> B
     if (error == null) CircularProgressIndicator(Modifier.size(24.dp))
     else {
         Text(error, color = MaterialTheme.colorScheme.error)
-        val generation = panels.factsGeneration
         TextButton(enabled = !busy, onClick = {
-            if (isCurrent() && panels.factsGeneration == generation && panels.factsError != null) {
+            if (isCurrent() && panels.factsError != null) {
                 onRetry()
-                panels.retryFacts(generation)
+                panels.retryFacts()
             }
         }) { Text("Neu laden") }
     }
@@ -887,7 +885,6 @@ private fun DetailStatus(panels: ProfilePanels, busy: Boolean, isCurrent: () -> 
     if (error == null) CircularProgressIndicator(Modifier.size(24.dp))
     else {
         Text(error, color = MaterialTheme.colorScheme.error)
-        val generation = panels.detailGeneration
-        TextButton(enabled = !busy, onClick = { if (isCurrent()) panels.retryDetail(generation) }) { Text("Neu laden") }
+        TextButton(enabled = !busy, onClick = { if (isCurrent()) panels.retryDetail() }) { Text("Neu laden") }
     }
 }
