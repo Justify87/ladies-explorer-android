@@ -89,11 +89,15 @@ class SavedSearchPaneTest {
     private fun row(c: SavedSearchController, id: String = "one"): SavedSearchInfo =
         c.state.value.searches.single { it.searchId == id }
 
-    private fun ack(c: SavedSearchController) {
+    private data class Ack(val id: String, val revision: Long, val fromResults: Boolean)
+
+    private fun ack(c: SavedSearchController): Ack {
         val s = c.state.value
         val info = s.searches.single { it.searchId == "one" }
-        c.acknowledge(info.searchId, s.result?.revision ?: info.revision, fromResults = s.result != null)
+        return Ack(info.searchId, s.result?.revision ?: info.revision, s.result != null)
     }
+
+    private fun SavedSearchController.acknowledge(a: Ack) = acknowledge(a.id, a.revision, a.fromResults)
 
     @Test(timeout = 15_000) fun ordinaryDraftAndEditorAreIndependentAndCancelDoesNotSerialize() = runBlocking {
         val ordinary = SearchDraft(city = " Berlin ", radiusKm = 30u,
@@ -167,7 +171,7 @@ class SavedSearchPaneTest {
         assertEquals(listOf(100u, 100u, 200u, 300u, 300u), fake.windows)
         assertTrue(c.state.value.result!!.ready)
         assertEquals(0, fake.acknowledgements)
-        ack(c); idle(c)
+        c.acknowledge(ack(c)); idle(c)
         assertEquals(1, fake.acknowledgements)
     }
 
@@ -210,7 +214,7 @@ class SavedSearchPaneTest {
         fake.onRead = {}
         c.retryResults(); idle(c)
         assertEquals(0, fake.acknowledgements)
-        ack(c); idle(c)
+        c.acknowledge(ack(c)); idle(c)
         assertEquals(1, fake.acknowledgements)
         assertFalse(c.state.value.searches.single().unreadNewResults)
     }
@@ -271,7 +275,7 @@ class SavedSearchPaneTest {
         val c = controller(this, fake)
         c.open(); idle(c)
         c.openResults(row(c)); idle(c)
-        ack(c); idle(c)
+        c.acknowledge(ack(c)); idle(c)
         assertEquals(1, fake.acknowledgements)
         assertTrue(c.state.value.searches.single().unreadNewResults)
         assertNotNull(c.state.value.error)
@@ -302,7 +306,7 @@ class SavedSearchPaneTest {
         assertEquals(4, fake.listReads)
         assertEquals(4L, ack(c).revision)
         assertTrue(fake.windows.isEmpty())
-        ack(c); idle(c)
+        c.acknowledge(ack(c)); idle(c)
         assertEquals(1, fake.acknowledgements)
         assertFalse(c.state.value.searches.single().unreadNewResults)
     }
@@ -348,7 +352,7 @@ class SavedSearchPaneTest {
         c.open(); idle(c)
         c.openResults(row(c)); idle(c)
         fake.onAck = { fake.readError = true }
-        ack(c); idle(c)
+        c.acknowledge(ack(c)); idle(c)
         assertEquals(1, fake.acknowledgements)
         assertFalse(fake.list.single().unreadNewResults)
         assertFalse(c.state.value.listAvailable)
@@ -376,7 +380,7 @@ class SavedSearchPaneTest {
         c.acknowledge(results)
         assertEquals(0, fake.acknowledgements)
 
-        ack(c); idle(c)
+        c.acknowledge(ack(c)); idle(c)
         assertEquals(1, fake.acknowledgements)
         assertFalse(c.state.value.searches.single().unreadNewResults)
     }
@@ -405,7 +409,7 @@ class SavedSearchPaneTest {
         c.acknowledge(beforeModal)
         assertEquals(0, fake.acknowledgements)
 
-        ack(c); idle(c)
+        c.acknowledge(ack(c)); idle(c)
         assertEquals(1, fake.acknowledgements)
     }
 

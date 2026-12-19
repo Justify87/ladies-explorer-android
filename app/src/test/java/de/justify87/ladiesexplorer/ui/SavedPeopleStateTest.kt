@@ -11,7 +11,7 @@ class SavedPeopleStateTest {
             "2026-11-22", "2026-11-22", "UNKNOWN", null, null, null, false)
 
     private fun displayed(row: SavedPersonRow) = DiscoverUiState(
-        loading = false, actionSurface = ProfileActionSurface.SAVED, actionGeneration = 42,
+        loading = false, actionSurface = ProfileActionSurface.SAVED,
         savedPage = SavedPersonPage(listOf(row), 1u, 1u, 123L, false),
     )
 
