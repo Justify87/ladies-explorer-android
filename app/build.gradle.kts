@@ -210,15 +210,29 @@ android {
         applicationId = "de.justify87.ladiesexplorer"
         minSdk = androidMinApi
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("ladies.versionCode").map(String::toInt).getOrElse(1)
+        versionName = providers.gradleProperty("ladies.versionName").getOrElse("0.1.0")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters.addAll(rustAbis) }
+    }
+
+    // Release signing comes from the release workflow's environment only; without it the release APK stays unsigned.
+    val releaseKeystore = providers.environmentVariable("LADIES_KEYSTORE_FILE").orNull
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = providers.environmentVariable("LADIES_KEYSTORE_PASSWORD").get()
+                keyAlias = providers.environmentVariable("LADIES_KEY_ALIAS").get()
+                keyPassword = providers.environmentVariable("LADIES_KEY_PASSWORD").get()
+            }
+        }
     }
 
     buildTypes {
         debug { applicationIdSuffix = ".debug" }
         release {
+            if (releaseKeystore != null) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

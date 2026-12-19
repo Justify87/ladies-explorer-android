@@ -65,6 +65,7 @@ Optionale Diagnosewerkzeuge, ausschließlich per manuellem Start (beide Inputs s
 ```sh
 python3 -m unittest discover -s tools -p test_ci_scope.py
 python3 -m unittest discover -s tools -p test_check_architecture.py
+python3 -m unittest discover -s tools -p test_release_version.py
 python3 tools/check_architecture.py
 ```
 
