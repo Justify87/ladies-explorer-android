@@ -49,6 +49,13 @@ internal fun diagnosticFailure(failure: Throwable, includeMessage: Boolean = fal
     return "type=$causes frames=$frames" + if (reasons.isNotBlank()) " reason=$reasons" else ""
 }
 
+interface SearchSessionClient : AutoCloseable {
+    suspend fun fetchFirstPage(): SearchPageStep
+    suspend fun fetchNextPage(): SearchPageStep
+    suspend fun finishPartial(): SearchPageStep
+    override fun close() {}
+}
+
 class CoreStore(context: Context) {
     private val appFiles = context.filesDir
     private val preferences = context.getSharedPreferences("diagnostics", Context.MODE_PRIVATE)
@@ -245,9 +252,34 @@ class CoreStore(context: Context) {
             recorded("saveLastSearch") { engine.saveLastSearch(query, local) }
         }
 
-    suspend fun search(query: SearchRequest, local: LocalVisibility, control: RequestControl): SearchResponse = withContext(Dispatchers.IO) {
-        recorded("search city=${query.city} radius=${query.radiusKm}") {
-            engine.searchSource(query, local, control)
+    suspend fun startSearchSession(
+        query: SearchRequest,
+        local: LocalVisibility,
+        control: RequestControl,
+        savedSearchId: String? = null,
+    ): SearchSessionClient = withContext(Dispatchers.IO) {
+        val session = recorded("startSearchSession city=${query.city} radius=${query.radiusKm}") {
+            engine.startSearchSession(query, local, savedSearchId)
+        }
+        object : SearchSessionClient {
+            override suspend fun fetchFirstPage(): SearchPageStep =
+                withContext(Dispatchers.IO) {
+                    recorded("searchFirstPage") { session.fetchFirstPage(control) }
+                }
+
+            override suspend fun fetchNextPage(): SearchPageStep =
+                withContext(Dispatchers.IO) {
+                    recorded("searchNextPage") { session.fetchNextPage(control) }
+                }
+
+            override suspend fun finishPartial(): SearchPageStep =
+                withContext(Dispatchers.IO) {
+                    recorded("searchFinishPartial") { session.finishPartial() }
+                }
+
+            override fun close() {
+                session.close()
+            }
         }
     }
 

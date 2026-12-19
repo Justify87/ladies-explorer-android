@@ -40,7 +40,7 @@ class DiscoveryController(
     internal val savedSearch = SavedSearchController(
         scope = scope,
         store = SavedSearchStore(core),
-        canOperate = { !hasProfileEditor && _searchUiState.value.lastSearchReady && !_searchUiState.value.loading && !home.state.value.loading && !_discoverState.value.busy && !_searchUiState.value.profileOpen },
+        canOperate = { !hasProfileEditor && _searchUiState.value.lastSearchReady && !_searchUiState.value.isSearching && !home.state.value.loading && !_discoverState.value.busy && !_searchUiState.value.profileOpen },
         ordinaryDraft = { SearchDraft.from(_searchUiState.value) },
         onSourceFinished = { onSourceSearchFinished() },
     )

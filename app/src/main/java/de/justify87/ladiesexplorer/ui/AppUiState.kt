@@ -71,7 +71,11 @@ data class SearchUiState(
     val activeProjectionPending: Boolean = false,
     val activeProjectionError: String? = null,
     val loading: Boolean = false,
+    val loadingPages: Boolean = false,
     val searchCancelling: Boolean = false,
+    val currentPage: UInt = 0u,
+    val totalPages: UInt = 0u,
+    val openDiscoveryEvent: Long = 0L,
     val searchAttemptId: Long = 0L,
     val response: SearchResponse? = null,
     val profileOpen: Boolean = false,
@@ -90,6 +94,7 @@ data class SearchUiState(
     val mediaWarning: String? = null,
     val error: String? = null,
 ) {
+    val isSearching get() = loading || loadingPages
     val profile get() = profileRead?.profile
     val profileFromArchive get() = profileRead?.fromArchive ?: profileRetryFromArchive
     val identityCandidates get() = profileRead?.candidates.orEmpty()

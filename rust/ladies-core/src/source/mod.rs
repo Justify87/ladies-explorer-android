@@ -10,14 +10,15 @@ use crate::{
 use std::sync::Arc;
 use std::time::Instant;
 
-pub(crate) struct SourceSession(network::SourceHttp);
+#[derive(Clone)]
+pub(crate) struct SourceSession(Arc<network::SourceHttp>);
 
 impl SourceSession {
     pub(crate) fn new(
         diagnostics: Arc<Diagnostics>,
         recorder: Arc<HttpRecorder>,
     ) -> Result<Self, CoreError> {
-        network::SourceHttp::new(diagnostics, recorder).map(Self)
+        network::SourceHttp::new(diagnostics, recorder).map(|http| Self(Arc::new(http)))
     }
 }
 
@@ -61,10 +62,371 @@ pub struct SearchResponse {
     pub radius_verified: bool,
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SearchPageStep {
+    pub response: SearchResponse,
+    pub current_page: u32,
+    pub total_pages: u32,
+    pub has_more: bool,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct SearchResult {
     pub run: SearchResponse,
     pub profiles: Vec<SearchCard>,
+}
+
+struct SavedSearchTarget {
+    id: String,
+    stored_definition: String,
+    version: i64,
+}
+
+struct ActiveSearchSession {
+    request: SearchRequest,
+    local: crate::saved_search::LocalVisibility,
+    saved_search: Option<SavedSearchTarget>,
+    response: SearchResponse,
+    pagination: Option<network::PaginationState>,
+    profiles: Vec<SearchCard>,
+    next_position: i64,
+}
+
+enum SearchSessionState {
+    NotStarted {
+        query: SearchRequest,
+        local: crate::saved_search::LocalVisibility,
+        saved_search_id: Option<String>,
+    },
+    InProgress(ActiveSearchSession),
+    Finished(SearchPageStep),
+    FailedFirstPage,
+}
+
+#[derive(uniffi::Object)]
+pub struct SearchSession {
+    db: Arc<std::sync::Mutex<rusqlite::Connection>>,
+    diagnostics: Arc<Diagnostics>,
+    source_session: SourceSession,
+    state: std::sync::Mutex<SearchSessionState>,
+}
+
+pub(crate) fn start_search_session(
+    core: &LadiesCore,
+    query: SearchRequest,
+    local: crate::saved_search::LocalVisibility,
+    saved_search_id: Option<String>,
+) -> Arc<SearchSession> {
+    Arc::new(SearchSession {
+        db: Arc::clone(&core.db),
+        diagnostics: Arc::clone(&core.diagnostics),
+        source_session: core.source_session.clone(),
+        state: std::sync::Mutex::new(SearchSessionState::NotStarted {
+            query,
+            local,
+            saved_search_id,
+        }),
+    })
+}
+
+#[uniffi::export]
+impl SearchSession {
+    pub fn fetch_first_page(
+        &self,
+        control: Arc<RequestControl>,
+    ) -> Result<SearchPageStep, CoreError> {
+        self.diagnostics
+            .timed("SEARCH", "search_session_first_page", || {
+                self.fetch_first_page_with_transport(self.source_session.0.as_ref(), &control)
+            })
+    }
+
+    pub fn fetch_next_page(
+        &self,
+        control: Arc<RequestControl>,
+    ) -> Result<SearchPageStep, CoreError> {
+        self.diagnostics
+            .timed("SEARCH", "search_session_next_page", || {
+                self.fetch_next_page_with_transport(self.source_session.0.as_ref(), &control)
+            })
+    }
+
+    pub fn finish_partial(&self) -> Result<SearchPageStep, CoreError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        match &*state {
+            SearchSessionState::Finished(step) => Ok(step.clone()),
+            SearchSessionState::NotStarted { .. } | SearchSessionState::FailedFirstPage => Err(
+                CoreError::InvalidInput("No committed search page to finalize".into()),
+            ),
+            SearchSessionState::InProgress(active) => {
+                let meta = storage::RunProgressMeta {
+                    server_count: active.response.server_count,
+                    total_pages: active.response.total_pages,
+                    fetched_pages: active.response.fetched_pages,
+                    partial: true,
+                    radius_boundary_stopped: active.response.radius_boundary_stopped,
+                    radius_verified: active.response.radius_verified,
+                    finished: true,
+                };
+                let mut db = self
+                    .db
+                    .lock()
+                    .map_err(|e| CoreError::Storage(e.to_string()))?;
+                storage::finish_search_run(
+                    &mut db,
+                    active.response.search_run_id,
+                    &active.request,
+                    &meta,
+                )?;
+                if let Some(target) = &active.saved_search {
+                    crate::saved_search::record_incomplete_in(
+                        &db,
+                        &target.id,
+                        target.version,
+                        &target.stored_definition,
+                    )?;
+                }
+                let mut response = active.response.clone();
+                response.partial = true;
+                let step = SearchPageStep {
+                    current_page: response.fetched_pages,
+                    total_pages: response.total_pages,
+                    has_more: false,
+                    response,
+                };
+                self.diagnostics.event(
+                    "SEARCH",
+                    format!(
+                        "Search finalized partial run={} pages={}/{}",
+                        step.response.search_run_id, step.current_page, step.total_pages
+                    ),
+                );
+                *state = SearchSessionState::Finished(step.clone());
+                Ok(step)
+            }
+        }
+    }
+}
+
+impl SearchSession {
+    fn lock_db(&self) -> Result<std::sync::MutexGuard<'_, rusqlite::Connection>, CoreError> {
+        self.db
+            .lock()
+            .map_err(|e| CoreError::Storage(e.to_string()))
+    }
+
+    fn fetch_first_page_with_transport<T: network::Transport>(
+        &self,
+        client: &T,
+        control: &RequestControl,
+    ) -> Result<SearchPageStep, CoreError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        let (query, local, saved_search_id) = match &*state {
+            SearchSessionState::NotStarted {
+                query,
+                local,
+                saved_search_id,
+            } => (query.clone(), local.clone(), saved_search_id.clone()),
+            _ => {
+                return Err(CoreError::InvalidInput(
+                    "Search session already started".into(),
+                ));
+            }
+        };
+        control.check()?;
+        let (request, local, saved_search) = if let Some(id) = saved_search_id {
+            let db = self.lock_db()?;
+            let (stored_definition, version, decoded) =
+                crate::saved_search::definition_in(&db, &id)?;
+            (
+                decoded.query,
+                decoded.local,
+                Some(SavedSearchTarget {
+                    id,
+                    stored_definition,
+                    version,
+                }),
+            )
+        } else {
+            crate::saved_search::validate_local(&local)?;
+            (query, local, None)
+        };
+        filter::validate_request(&request)?;
+        control.check()?;
+        let first = match network::fetch_first_page_with(client, &request, Some(control), false) {
+            Ok(first) => first,
+            Err(error) => {
+                *state = SearchSessionState::FailedFirstPage;
+                self.diagnostics
+                    .event("SEARCH", format!("Search page 1 fetch failed: {error}"));
+                return Err(error);
+            }
+        };
+        control.check()?;
+        let meta = storage::RunProgressMeta {
+            server_count: first.server_count,
+            total_pages: first.total_pages,
+            fetched_pages: first.fetched_pages,
+            partial: first.partial,
+            radius_boundary_stopped: first.radius_boundary_stopped,
+            radius_verified: first.radius_verified,
+            finished: !first.has_more,
+        };
+        let mut db = self.lock_db()?;
+        let mut saved = match storage::save_search_page(
+            &mut db,
+            &request,
+            first.city,
+            &first.city_slug,
+            &first.cards,
+            meta,
+            Some(control),
+        ) {
+            Ok(saved) => saved,
+            Err(error) => {
+                *state = SearchSessionState::FailedFirstPage;
+                self.diagnostics
+                    .event("STORAGE", format!("Search page 1 save failed: {error}"));
+                return Err(error);
+            }
+        };
+        saved.run.local = local.clone();
+        let step = SearchPageStep {
+            response: saved.run.clone(),
+            current_page: saved.run.fetched_pages,
+            total_pages: saved.run.total_pages,
+            has_more: first.has_more,
+        };
+        if !first.has_more {
+            if let Some(target) = &saved_search {
+                finalize_saved_search(&mut db, target, &mut saved, local, Some(control))?;
+            }
+            *state = SearchSessionState::Finished(step.clone());
+        } else {
+            let next_position = (saved.profiles.len() as i64) + 1;
+            *state = SearchSessionState::InProgress(ActiveSearchSession {
+                request,
+                local,
+                saved_search,
+                response: saved.run,
+                pagination: first.pagination,
+                profiles: saved.profiles,
+                next_position,
+            });
+        }
+        Ok(step)
+    }
+
+    fn fetch_next_page_with_transport<T: network::Transport>(
+        &self,
+        client: &T,
+        control: &RequestControl,
+    ) -> Result<SearchPageStep, CoreError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        let active = match &mut *state {
+            SearchSessionState::InProgress(active) => active,
+            SearchSessionState::Finished(step) => return Ok(step.clone()),
+            SearchSessionState::NotStarted { .. } | SearchSessionState::FailedFirstPage => {
+                return Err(CoreError::InvalidInput(
+                    "Search session has not committed page 1".into(),
+                ));
+            }
+        };
+        control.check()?;
+        let mut next_pagination = active.pagination.clone().ok_or_else(|| {
+            CoreError::InvalidInput("Search session has no remaining pages".into())
+        })?;
+        let outcome = network::fetch_next_page_with(client, &mut next_pagination, Some(control))?;
+        let meta = storage::RunProgressMeta {
+            server_count: outcome.server_count,
+            total_pages: outcome.total_pages,
+            fetched_pages: outcome.fetched_pages,
+            partial: outcome.partial,
+            radius_boundary_stopped: outcome.radius_boundary_stopped,
+            radius_verified: outcome.radius_verified,
+            finished: !outcome.has_more,
+        };
+        let mut db = self.lock_db()?;
+        let new_profiles = storage::append_search_page(
+            &mut db,
+            active.response.search_run_id,
+            &active.request,
+            active.next_position,
+            &outcome.new_cards,
+            &meta,
+            Some(control),
+        )?;
+        // Commit succeeded: advance in-memory state to match SQLite.
+        active.next_position += new_profiles.len() as i64;
+        active.profiles.extend(new_profiles);
+        active.response.server_count = outcome.server_count;
+        active.response.total_pages = outcome.total_pages;
+        active.response.fetched_pages = outcome.fetched_pages;
+        active.response.partial = outcome.partial;
+        active.response.radius_boundary_stopped = outcome.radius_boundary_stopped;
+        active.response.radius_verified = outcome.radius_verified;
+        active.pagination = outcome.has_more.then_some(next_pagination);
+        let step = SearchPageStep {
+            response: active.response.clone(),
+            current_page: outcome.current_page,
+            total_pages: outcome.total_pages,
+            has_more: outcome.has_more,
+        };
+        if !outcome.has_more {
+            if let Some(target) = &active.saved_search {
+                let mut final_result = SearchResult {
+                    run: active.response.clone(),
+                    profiles: active.profiles.clone(),
+                };
+                finalize_saved_search(
+                    &mut db,
+                    target,
+                    &mut final_result,
+                    active.local.clone(),
+                    Some(control),
+                )?;
+            }
+            *state = SearchSessionState::Finished(step.clone());
+        }
+        Ok(step)
+    }
+}
+
+fn finalize_saved_search(
+    db: &mut rusqlite::Connection,
+    target: &SavedSearchTarget,
+    result: &mut SearchResult,
+    local: crate::saved_search::LocalVisibility,
+    control: Option<&RequestControl>,
+) -> Result<(), CoreError> {
+    if !result.run.partial && result.run.radius_verified {
+        crate::saved_search::apply_local_visibility_in(db, result, local)?;
+        crate::saved_search::persist_results_in(
+            db,
+            &target.id,
+            result,
+            &target.stored_definition,
+            target.version,
+            control,
+        )?;
+    } else {
+        crate::saved_search::record_incomplete_in(
+            db,
+            &target.id,
+            target.version,
+            &target.stored_definition,
+        )?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -513,5 +875,368 @@ mod profile_identity_tests {
             .unwrap();
         }
         assert!(profile_identity(&core, listing).unwrap().listing_new);
+    }
+
+    struct SessionMock {
+        pages: std::collections::HashMap<String, (u16, String)>,
+        cancel_on_url: Option<(String, Arc<RequestControl>)>,
+    }
+
+    impl SessionMock {
+        fn new() -> Self {
+            let mut pages = std::collections::HashMap::new();
+            pages.insert(
+                "https://www.ladies.de/api/location?searchString=Leipzig&searchAddAlleRegionen=false"
+                    .to_owned(),
+                (200, r#"{"results":[{"slug":"leipzig","name":"Leipzig"}]}"#.to_owned()),
+            );
+            Self {
+                pages,
+                cancel_on_url: None,
+            }
+        }
+
+        fn with_page(mut self, url: String, status: u16, body: String) -> Self {
+            self.pages.insert(url, (status, body));
+            self
+        }
+
+        fn cancel_during(mut self, url: String, control: Arc<RequestControl>) -> Self {
+            self.cancel_on_url = Some((url, control));
+            self
+        }
+    }
+
+    impl network::Transport for SessionMock {
+        fn get(&self, url: &str) -> Result<network::Response, CoreError> {
+            if let Some((target, control)) = &self.cancel_on_url
+                && target == url
+            {
+                control.cancel();
+            }
+            let (status, body) = self
+                .pages
+                .get(url)
+                .unwrap_or_else(|| panic!("Unexpected URL {url}"));
+            Ok(network::Response {
+                status: *status,
+                body: body.clone(),
+                same_path: true,
+            })
+        }
+    }
+
+    fn test_card(id: u32) -> String {
+        format!(
+            "<div class='ladies-card'><a class='card-link' data-ref-id='{id}' href='/sex-anzeigen/huren-hostessen/{id}'></a><span class='card-name'>Name {id}</span><span class='card-city'>Leipzig</span></div>"
+        )
+    }
+
+    fn test_html_page(total_pages: u32, advert_count: u32, ids: &[u32]) -> String {
+        let cards: String = ids.iter().map(|id| test_card(*id)).collect();
+        format!(
+            "<html><script>totalPages: Number.parseInt(replaceWithDefault(\"{total_pages}\", 1)), advertCount: Number.parseInt(replaceWithDefault(\"{advert_count}\", 1)), distanceSearched: Number.parseInt(replaceWithDefault(\"20\", 1))</script>{cards}</html>"
+        )
+    }
+
+    fn test_api_page(page: u32, total_pages: u32, advert_count: u32, ids: &[u32]) -> String {
+        let cards: String = ids.iter().map(|id| test_card(*id)).collect();
+        serde_json::json!({
+            "pagination": {"currentPage": page, "totalPages": total_pages},
+            "advertCount": advert_count,
+            "distanceSearched": 20,
+            "content": cards,
+        })
+        .to_string()
+    }
+
+    fn search_positions(core: &LadiesCore, run_id: i64) -> Vec<(String, i64)> {
+        let db = core.connection().unwrap();
+        let mut stmt = db
+            .prepare(
+                "SELECT l.external_listing_id, r.position
+                 FROM search_results r
+                 JOIN listings l ON l.listing_id=r.listing_id
+                 WHERE r.search_run_id=?1
+                 ORDER BY r.position",
+            )
+            .unwrap();
+        stmt.query_map([run_id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    }
+
+    fn run_finished_at(core: &LadiesCore, run_id: i64) -> Option<String> {
+        core.connection()
+            .unwrap()
+            .query_row(
+                "SELECT finished_at FROM search_runs WHERE search_run_id=?1",
+                [run_id],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn search_session_streams_three_pages_preserving_page_one_positions() {
+        let core = LadiesCore::new(":memory:".into()).unwrap();
+        let query = SearchRequest::for_test();
+        let mock = SessionMock::new()
+            .with_page(
+                network::search_url("leipzig", 20, 1, "", false),
+                200,
+                test_html_page(3, 6, &[101, 102]),
+            )
+            .with_page(
+                network::search_url("leipzig", 20, 2, "", true),
+                200,
+                test_api_page(2, 3, 6, &[101, 103, 104]),
+            )
+            .with_page(
+                network::search_url("leipzig", 20, 3, "", true),
+                200,
+                test_api_page(3, 3, 6, &[105, 106]),
+            );
+        let session = start_search_session(
+            &core,
+            query,
+            crate::saved_search::LocalVisibility::default(),
+            None,
+        );
+        let control = Arc::new(RequestControl::default());
+
+        let step1 = session
+            .fetch_first_page_with_transport(&mock, &control)
+            .unwrap();
+        let run_id = step1.response.search_run_id;
+        assert_eq!(
+            (step1.current_page, step1.total_pages, step1.has_more),
+            (1, 3, true)
+        );
+        assert!(!step1.response.partial);
+        assert!(step1.response.radius_verified);
+        assert!(run_finished_at(&core, run_id).is_none());
+        assert_eq!(
+            search_positions(&core, run_id),
+            vec![("101".into(), 1), ("102".into(), 2)]
+        );
+
+        let step2 = session
+            .fetch_next_page_with_transport(&mock, &control)
+            .unwrap();
+        assert_eq!(
+            (step2.current_page, step2.total_pages, step2.has_more),
+            (2, 3, true)
+        );
+        assert!(run_finished_at(&core, run_id).is_none());
+        assert_eq!(
+            search_positions(&core, run_id),
+            vec![
+                ("101".into(), 1),
+                ("102".into(), 2),
+                ("103".into(), 3),
+                ("104".into(), 4)
+            ]
+        );
+
+        let step3 = session
+            .fetch_next_page_with_transport(&mock, &control)
+            .unwrap();
+        assert_eq!(
+            (step3.current_page, step3.total_pages, step3.has_more),
+            (3, 3, false)
+        );
+        assert!(!step3.response.partial);
+        assert!(step3.response.radius_verified);
+        assert!(run_finished_at(&core, run_id).is_some());
+        assert_eq!(
+            search_positions(&core, run_id),
+            vec![
+                ("101".into(), 1),
+                ("102".into(), 2),
+                ("103".into(), 3),
+                ("104".into(), 4),
+                ("105".into(), 5),
+                ("106".into(), 6)
+            ]
+        );
+    }
+
+    #[test]
+    fn search_session_finish_partial_keeps_loaded_pages_without_removing_saved_results() {
+        let core = LadiesCore::new(":memory:".into()).unwrap();
+        let query = SearchRequest::for_test();
+        let saved_id = crate::saved_search::save_with_local(
+            &core,
+            "Leipzig Test".into(),
+            query.clone(),
+            crate::saved_search::LocalVisibility::default(),
+        )
+        .unwrap();
+        let control = Arc::new(RequestControl::default());
+
+        let baseline_mock = SessionMock::new().with_page(
+            network::search_url("leipzig", 20, 1, "", false),
+            200,
+            test_html_page(1, 3, &[101, 102, 103]),
+        );
+        let baseline = start_search_session(
+            &core,
+            query.clone(),
+            crate::saved_search::LocalVisibility::default(),
+            Some(saved_id.clone()),
+        );
+        let base_step = baseline
+            .fetch_first_page_with_transport(&baseline_mock, &control)
+            .unwrap();
+        assert!(!base_step.has_more);
+        assert!(!base_step.response.partial);
+
+        // Page 3 is intentionally absent: finish_partial must stop after page 2.
+        let partial_mock = SessionMock::new()
+            .with_page(
+                network::search_url("leipzig", 20, 1, "", false),
+                200,
+                test_html_page(3, 6, &[101, 102]),
+            )
+            .with_page(
+                network::search_url("leipzig", 20, 2, "", true),
+                200,
+                test_api_page(2, 3, 6, &[104, 105]),
+            );
+        let session = start_search_session(
+            &core,
+            query,
+            crate::saved_search::LocalVisibility::default(),
+            Some(saved_id.clone()),
+        );
+        assert!(
+            session
+                .fetch_first_page_with_transport(&partial_mock, &control)
+                .unwrap()
+                .has_more
+        );
+        let step2 = session
+            .fetch_next_page_with_transport(&partial_mock, &control)
+            .unwrap();
+        assert_eq!(
+            (step2.current_page, step2.total_pages, step2.has_more),
+            (2, 3, true)
+        );
+
+        let finalized = session.finish_partial().unwrap();
+        assert!(finalized.response.partial);
+        assert!(!finalized.has_more);
+        assert_eq!((finalized.current_page, finalized.total_pages), (2, 3));
+        assert!(run_finished_at(&core, finalized.response.search_run_id).is_some());
+        assert_eq!(
+            search_positions(&core, finalized.response.search_run_id),
+            vec![
+                ("101".into(), 1),
+                ("102".into(), 2),
+                ("104".into(), 3),
+                ("105".into(), 4)
+            ]
+        );
+
+        let db = core.connection().unwrap();
+        let present: Vec<String> = {
+            let mut stmt = db
+                .prepare(
+                    "SELECT result_key FROM saved_search_results
+                     WHERE saved_search_id=?1 AND present=1 ORDER BY position",
+                )
+                .unwrap();
+            stmt.query_map([&saved_id], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        assert_eq!(present, vec!["101", "102", "103"]);
+        let (last_attempt, last_error): (Option<String>, Option<String>) = db
+            .query_row(
+                "SELECT last_attempt_at, last_error FROM saved_searches WHERE saved_search_id=?1",
+                [&saved_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert!(last_attempt.is_some());
+        assert!(last_error.is_some());
+    }
+
+    #[test]
+    fn search_session_first_page_error_or_cancel_leaves_previous_run_untouched() {
+        let core = LadiesCore::new(":memory:".into()).unwrap();
+        let query = SearchRequest::for_test();
+        let ok_mock = SessionMock::new().with_page(
+            network::search_url("leipzig", 20, 1, "", false),
+            200,
+            test_html_page(1, 2, &[101, 102]),
+        );
+        let control = Arc::new(RequestControl::default());
+        let first_session = start_search_session(
+            &core,
+            query.clone(),
+            crate::saved_search::LocalVisibility::default(),
+            None,
+        );
+        let run1 = first_session
+            .fetch_first_page_with_transport(&ok_mock, &control)
+            .unwrap()
+            .response
+            .search_run_id;
+
+        let failing_mock = SessionMock::new().with_page(
+            network::search_url("leipzig", 20, 1, "", false),
+            500,
+            "error".into(),
+        );
+        let failed = start_search_session(
+            &core,
+            query.clone(),
+            crate::saved_search::LocalVisibility::default(),
+            None,
+        );
+        assert!(
+            failed
+                .fetch_first_page_with_transport(&failing_mock, &control)
+                .is_err()
+        );
+        assert!(failed.finish_partial().is_err());
+
+        let cancel_control = Arc::new(RequestControl::default());
+        let cancel_mock = SessionMock::new()
+            .with_page(
+                network::search_url("leipzig", 20, 1, "", false),
+                200,
+                test_html_page(1, 2, &[201, 202]),
+            )
+            .cancel_during(
+                network::search_url("leipzig", 20, 1, "", false),
+                Arc::clone(&cancel_control),
+            );
+        let cancelled = start_search_session(
+            &core,
+            query,
+            crate::saved_search::LocalVisibility::default(),
+            None,
+        );
+        assert!(matches!(
+            cancelled.fetch_first_page_with_transport(&cancel_mock, &cancel_control),
+            Err(CoreError::Source(reason)) if reason == "Operation cancelled"
+        ));
+        assert!(cancelled.finish_partial().is_err());
+
+        let run_count: i64 = core
+            .connection()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM search_runs", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(run_count, 1);
+        assert_eq!(
+            search_positions(&core, run1),
+            vec![("101".into(), 1), ("102".into(), 2)]
+        );
     }
 }

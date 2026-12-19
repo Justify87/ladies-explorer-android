@@ -329,6 +329,22 @@ pub(crate) fn decode_definition(definition: &str) -> Result<SavedSearchDefinitio
     })
 }
 
+pub(crate) fn definition_in(
+    db: &rusqlite::Connection,
+    id: &str,
+) -> Result<(String, i64, SavedSearchDefinition), CoreError> {
+    let (raw, version): (String, i64) = db
+        .query_row(
+            "SELECT filters_json, definition_version FROM saved_searches WHERE saved_search_id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| CoreError::InvalidInput("Saved search not found".into()))?;
+    let decoded = decode_definition(&raw)?;
+    Ok((raw, version, decoded))
+}
+
 fn definition(core: &LadiesCore, id: &str) -> Result<(String, i64), CoreError> {
     let db = core.connection()?;
     db.query_row(
@@ -594,8 +610,8 @@ fn persist_results(
     )
 }
 
-fn persist_results_with_control(
-    core: &LadiesCore,
+pub(crate) fn persist_results_in(
+    db: &mut rusqlite::Connection,
     id: &str,
     result: &SearchResult,
     expected_definition: &str,
@@ -605,7 +621,6 @@ fn persist_results_with_control(
     if let Some(control) = control {
         control.check()?;
     }
-    let mut db = core.connection()?;
     let tx = db.transaction()?;
     let (existing, current_definition, current_version): (Option<String>, String, i64) = tx
         .query_row(
@@ -686,6 +701,25 @@ fn persist_results_with_control(
     }
     tx.commit()?;
     Ok(())
+}
+
+fn persist_results_with_control(
+    core: &LadiesCore,
+    id: &str,
+    result: &SearchResult,
+    expected_definition: &str,
+    expected_version: i64,
+    control: Option<&RequestControl>,
+) -> Result<(), CoreError> {
+    let mut db = core.connection()?;
+    persist_results_in(
+        &mut db,
+        id,
+        result,
+        expected_definition,
+        expected_version,
+        control,
+    )
 }
 
 #[derive(
@@ -772,12 +806,11 @@ fn local_visibility(definition: &str) -> Result<LocalVisibility, CoreError> {
     Ok(rules)
 }
 
-pub(crate) fn apply_local_visibility(
-    core: &LadiesCore,
+pub(crate) fn apply_local_visibility_in(
+    db: &rusqlite::Connection,
     response: &mut SearchResult,
     rules: LocalVisibility,
 ) -> Result<(), CoreError> {
-    let db = core.connection()?;
     let mut person_query = db.prepare(
         "SELECT l.person_id FROM listings l
          JOIN person_user_state u ON u.person_id=l.person_id WHERE l.listing_id=?1",
@@ -798,6 +831,31 @@ pub(crate) fn apply_local_visibility(
     response.run.local = rules;
     response.profiles = visible;
     Ok(())
+}
+
+pub(crate) fn record_incomplete_in(
+    db: &rusqlite::Connection,
+    id: &str,
+    version: i64,
+    stored_definition: &str,
+) -> Result<(), CoreError> {
+    db.execute(
+        "UPDATE saved_searches
+         SET last_attempt_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+             last_error='Search incomplete; saved results not updated'
+         WHERE saved_search_id=?1 AND definition_version=?2 AND filters_json=?3",
+        params![id, version, stored_definition],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn apply_local_visibility(
+    core: &LadiesCore,
+    response: &mut SearchResult,
+    rules: LocalVisibility,
+) -> Result<(), CoreError> {
+    let db = core.connection()?;
+    apply_local_visibility_in(&db, response, rules)
 }
 
 pub(crate) fn run(
@@ -841,13 +899,7 @@ fn run_with_source(
                 if let Some(control) = control {
                     control.check()?;
                 }
-                core.connection()?.execute(
-                    "UPDATE saved_searches
-                     SET last_attempt_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-                         last_error='Search incomplete; saved results not updated'
-                     WHERE saved_search_id=?1 AND definition_version=?2 AND filters_json=?3",
-                    params![id, version, stored_definition],
-                )?;
+                record_incomplete_in(&*core.connection()?, &id, version, &stored_definition)?;
             }
             Ok(response)
         }

@@ -22,13 +22,13 @@ const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
 // An untrusted page count must not authorize unbounded requests; normal runs use the source total.
 const MAX_PAGINATION_PAGES: u32 = 1024;
 
-struct Response {
-    status: u16,
-    body: String,
-    same_path: bool,
+pub(super) struct Response {
+    pub(super) status: u16,
+    pub(super) body: String,
+    pub(super) same_path: bool,
 }
 
-trait Transport {
+pub(super) trait Transport {
     fn get(&self, url: &str) -> Result<Response, CoreError>;
     fn get_cancellable(
         &self,
@@ -379,6 +379,78 @@ pub(super) struct DownloadedSearch {
     pub radius_verified: bool,
 }
 
+#[derive(Clone)]
+pub(super) struct PaginationState {
+    city_slug: String,
+    radius_km: u32,
+    filter_path: String,
+    known_total: Option<u32>,
+    pub(super) total_pages: u32,
+    pub(super) fetched_pages: u32,
+    pub(super) server_count: Option<u32>,
+    next_page: u32,
+    target: u32,
+    pub(super) partial: bool,
+    pub(super) radius_verified: bool,
+    pub(super) boundary_stopped: bool,
+    parsed_cards: usize,
+    seen: HashSet<String>,
+}
+
+impl PaginationState {
+    fn finalize(&mut self) {
+        if !self.boundary_stopped && (self.next_page <= self.target || self.known_total.is_none()) {
+            self.partial = true;
+        }
+        let count_mismatch = self
+            .server_count
+            .is_some_and(|count| self.seen.len() as u32 != count);
+        if count_mismatch || (self.boundary_stopped && self.server_count.is_none()) {
+            self.partial = true;
+        }
+    }
+
+    pub(super) fn unique_card_count(&self) -> usize {
+        self.seen.len()
+    }
+
+    pub(super) fn parsed_card_count(&self) -> usize {
+        self.parsed_cards
+    }
+}
+
+pub(super) struct FirstPageResult {
+    pub cards: Vec<Card>,
+    pub city: String,
+    pub city_slug: String,
+    pub server_count: Option<u32>,
+    pub total_pages: u32,
+    pub fetched_pages: u32,
+    pub partial: bool,
+    pub radius_boundary_stopped: bool,
+    pub radius_verified: bool,
+    pub has_more: bool,
+    pub pagination: Option<PaginationState>,
+}
+
+pub(super) struct NextPageOutcome {
+    pub new_cards: Vec<Card>,
+    pub current_page: u32,
+    pub server_count: Option<u32>,
+    pub total_pages: u32,
+    pub fetched_pages: u32,
+    pub partial: bool,
+    pub radius_boundary_stopped: bool,
+    pub radius_verified: bool,
+    pub has_more: bool,
+}
+
+fn can_fetch_next(page: u32, target: u32, server_count: Option<u32>) -> bool {
+    page <= target
+        && page <= MAX_PAGINATION_PAGES
+        && server_count.is_none_or(|count| page <= count.saturating_add(1))
+}
+
 fn resolve_location<T: Transport>(
     client: &T,
     city: &str,
@@ -448,7 +520,13 @@ fn resolve_location<T: Transport>(
     best.map(|(_, slug, name)| (slug, name)).unwrap_or(fallback)
 }
 
-fn search_url(city_slug: &str, radius: u32, page: u32, filter_path: &str, api: bool) -> String {
+pub(super) fn search_url(
+    city_slug: &str,
+    radius: u32,
+    page: u32,
+    filter_path: &str,
+    api: bool,
+) -> String {
     let api_segment = if api { "/api" } else { "" };
     let filter_segment = if filter_path.is_empty() {
         String::new()
@@ -574,23 +652,24 @@ fn fetch_search_controlled<T: Transport>(
     fetch_search_mode(client, request, control, false)
 }
 
-fn fetch_search_mode<T: Transport>(
+fn check_control(control: Option<&RequestControl>) -> Result<(), CoreError> {
+    if let Some(control) = control {
+        control.check()?;
+    }
+    Ok(())
+}
+
+pub(super) fn fetch_first_page_with<T: Transport>(
     client: &T,
     request: &SearchRequest,
     control: Option<&RequestControl>,
     preview_only: bool,
-) -> Result<DownloadedSearch, CoreError> {
-    let check = || -> Result<(), CoreError> {
-        if let Some(control) = control {
-            control.check()?;
-        }
-        Ok(())
-    };
-    check()?;
+) -> Result<FirstPageResult, CoreError> {
+    check_control(control)?;
     filter::validate_request(request)?;
     let filter_path = filter::filter_path(request)?;
     let (city_slug, city) = resolve_location(client, &request.city, control);
-    check()?;
+    check_control(control)?;
     client.log_event(
         "SEARCH",
         format!(
@@ -603,7 +682,7 @@ fn fetch_search_mode<T: Transport>(
         control,
     )?;
     if first.status == 404 {
-        return Ok(DownloadedSearch {
+        return Ok(FirstPageResult {
             cards: Vec::new(),
             city,
             city_slug,
@@ -613,6 +692,8 @@ fn fetch_search_mode<T: Transport>(
             partial: false,
             radius_boundary_stopped: false,
             radius_verified: false,
+            has_more: false,
+            pagination: None,
         });
     }
     if first.status != 200 {
@@ -707,10 +788,10 @@ fn fetch_search_mode<T: Transport>(
         server_count = number(first_api.get("advertCount"));
         observed_radius = api_radius;
     }
-    let mut radius_verified = observed_radius == Some(request.radius_km);
+    let radius_verified = observed_radius == Some(request.radius_km);
     let mut partial = !radius_verified;
     if cards.is_empty() {
-        return Ok(DownloadedSearch {
+        return Ok(FirstPageResult {
             cards,
             city,
             city_slug,
@@ -720,137 +801,247 @@ fn fetch_search_mode<T: Transport>(
             partial,
             radius_boundary_stopped: false,
             radius_verified,
+            has_more: false,
+            pagination: None,
         });
     }
 
-    let mut known_total = total_from_html.filter(|&total| total > 0);
+    let parsed_cards = cards.len();
+    let mut seen = HashSet::with_capacity(parsed_cards);
+    // Deduplicate page 1 immediately so persisted positions stay stable across later pages.
+    cards.retain(|card| seen.insert(card.advert_id.clone()));
+
+    let known_total = total_from_html.filter(|&total| total > 0);
     if total_from_html == Some(0) {
         partial = true;
     }
-    let mut total_pages = known_total.unwrap_or(1);
-    let mut fetched_pages = 1u32;
-    let mut boundary_stopped = false;
-    let mut seen: HashSet<String> = cards.iter().map(|card| card.advert_id.clone()).collect();
-    let mut page = 2u32;
+    let total_pages = known_total.unwrap_or(1);
     // Without a first-page total, one API probe can establish it; never chase an unknown end.
-    let mut target = known_total.unwrap_or(2);
-    if preview_only {
-        partial |= known_total != Some(1);
+    let target = known_total.unwrap_or(2);
+    let mut pagination = PaginationState {
+        city_slug: city_slug.clone(),
+        radius_km: request.radius_km,
+        filter_path,
+        known_total,
+        total_pages,
+        fetched_pages: 1,
+        server_count,
+        next_page: 2,
+        target,
+        partial,
+        radius_verified,
+        boundary_stopped: false,
+        parsed_cards,
+        seen,
+    };
+    let has_more = if preview_only {
+        pagination.partial |= known_total != Some(1);
+        pagination.partial |=
+            server_count.is_some_and(|count| pagination.seen.len() as u32 != count);
+        false
+    } else if can_fetch_next(
+        pagination.next_page,
+        pagination.target,
+        pagination.server_count,
+    ) {
+        true
     } else {
-        while page <= target
-            && page <= MAX_PAGINATION_PAGES
-            && server_count.is_none_or(|count| page <= count.saturating_add(1))
-        {
-            check()?;
-            client.wait_between_pages();
-            check()?;
-            let response = parse_api(
-                client.get_cancellable(
-                    &search_url(&city_slug, request.radius_km, page, &filter_path, true),
-                    control,
-                )?,
-                client.diagnostics(),
-            )?;
-            let Some(payload) = response else {
-                partial = true;
-                break;
-            };
-            fetched_pages += 1;
-            total_pages = total_pages.max(page);
-            match payload.get("distanceSearched") {
-                None => {
-                    radius_verified = false;
-                    partial = true;
-                }
-                Some(_) if !distance_matches(&payload, request.radius_km) => {
-                    radius_verified = false;
-                    partial = true;
-                    boundary_stopped = true;
-                    break;
-                }
-                _ => {}
-            }
-            if let Some(current) = payload.pointer("/pagination/currentPage")
-                && number(Some(current)) != Some(page)
-            {
-                partial = true;
-                client.log_event("SEARCH", format!("Unexpected currentPage at page={page}"));
-                break;
-            }
-            if let Some(value) = payload.get("advertCount") {
-                match number(Some(value)) {
-                    Some(count) if server_count.is_none() => server_count = Some(count),
-                    Some(count) if server_count == Some(count) => {}
-                    _ => partial = true,
-                }
-            }
-            if let Some(value) = payload.pointer("/pagination/totalPages") {
-                match number(Some(value)).filter(|&total| total >= page) {
-                    Some(total) if known_total.is_none() => {
-                        known_total = Some(total);
-                        total_pages = total;
-                        target = total;
-                    }
-                    Some(total) if known_total == Some(total) => {}
-                    Some(total) => {
-                        partial = true;
-                        target = target.min(total);
-                    }
-                    None => partial = true,
-                }
-            }
-            let previous_len = cards.len();
-            if append_page(
-                &mut cards,
-                &payload,
-                request.radius_km,
-                page,
-                client.diagnostics(),
-            )? == AppendPageOutcome::RadiusTransition
-            {
-                boundary_stopped = true;
-                client.log_event(
-                    "SEARCH",
-                    format!("Stopped at page={page} radius transition placeholder"),
-                );
-                break;
-            }
-            let previous_unique = seen.len();
-            seen.extend(
-                cards[previous_len..]
-                    .iter()
-                    .map(|card| card.advert_id.clone()),
-            );
-            if seen.len() == previous_unique {
-                partial = true;
-                client.log_event("SEARCH", format!("No new listing IDs at page={page}"));
-                break;
-            }
-            if known_total.is_none() {
-                partial = true;
-                break;
-            }
-            page += 1;
-        }
-        if !boundary_stopped && (page <= target || known_total.is_none()) {
-            partial = true;
-        }
-    }
+        pagination.finalize();
+        false
+    };
+    check_control(control)?;
+    Ok(FirstPageResult {
+        cards,
+        city,
+        city_slug,
+        server_count: pagination.server_count,
+        total_pages: pagination.total_pages,
+        fetched_pages: pagination.fetched_pages,
+        partial: pagination.partial,
+        radius_boundary_stopped: pagination.boundary_stopped,
+        radius_verified: pagination.radius_verified,
+        has_more,
+        pagination: has_more.then_some(pagination),
+    })
+}
 
-    let parsed_cards = cards.len();
-    seen.clear();
-    cards.retain(|card| seen.insert(card.advert_id.clone()));
-    let count_mismatch = server_count.is_some_and(|count| cards.len() as u32 != count);
-    if count_mismatch || (boundary_stopped && server_count.is_none()) {
-        partial = true;
+pub(super) fn fetch_next_page_with<T: Transport>(
+    client: &T,
+    state: &mut PaginationState,
+    control: Option<&RequestControl>,
+) -> Result<NextPageOutcome, CoreError> {
+    check_control(control)?;
+    client.wait_between_pages();
+    check_control(control)?;
+    let page = state.next_page;
+    let response = parse_api(
+        client.get_cancellable(
+            &search_url(
+                &state.city_slug,
+                state.radius_km,
+                page,
+                &state.filter_path,
+                true,
+            ),
+            control,
+        )?,
+        client.diagnostics(),
+    )?;
+    let Some(payload) = response else {
+        state.partial = true;
+        state.finalize();
+        check_control(control)?;
+        return Ok(NextPageOutcome {
+            new_cards: Vec::new(),
+            current_page: state.fetched_pages,
+            server_count: state.server_count,
+            total_pages: state.total_pages,
+            fetched_pages: state.fetched_pages,
+            partial: state.partial,
+            radius_boundary_stopped: state.boundary_stopped,
+            radius_verified: state.radius_verified,
+            has_more: false,
+        });
+    };
+    state.fetched_pages += 1;
+    state.total_pages = state.total_pages.max(page);
+    let mut stop = false;
+    match payload.get("distanceSearched") {
+        None => {
+            state.radius_verified = false;
+            state.partial = true;
+        }
+        Some(_) if !distance_matches(&payload, state.radius_km) => {
+            state.radius_verified = false;
+            state.partial = true;
+            state.boundary_stopped = true;
+            stop = true;
+        }
+        _ => {}
     }
+    if !stop
+        && let Some(current) = payload.pointer("/pagination/currentPage")
+        && number(Some(current)) != Some(page)
+    {
+        state.partial = true;
+        client.log_event("SEARCH", format!("Unexpected currentPage at page={page}"));
+        stop = true;
+    }
+    let mut new_cards = Vec::new();
+    if !stop {
+        if let Some(value) = payload.get("advertCount") {
+            match number(Some(value)) {
+                Some(count) if state.server_count.is_none() => state.server_count = Some(count),
+                Some(count) if state.server_count == Some(count) => {}
+                _ => state.partial = true,
+            }
+        }
+        if let Some(value) = payload.pointer("/pagination/totalPages") {
+            match number(Some(value)).filter(|&total| total >= page) {
+                Some(total) if state.known_total.is_none() => {
+                    state.known_total = Some(total);
+                    state.total_pages = total;
+                    state.target = total;
+                }
+                Some(total) if state.known_total == Some(total) => {}
+                Some(total) => {
+                    state.partial = true;
+                    state.target = state.target.min(total);
+                }
+                None => state.partial = true,
+            }
+        }
+        let mut parsed_page = Vec::new();
+        if append_page(
+            &mut parsed_page,
+            &payload,
+            state.radius_km,
+            page,
+            client.diagnostics(),
+        )? == AppendPageOutcome::RadiusTransition
+        {
+            state.boundary_stopped = true;
+            client.log_event(
+                "SEARCH",
+                format!("Stopped at page={page} radius transition placeholder"),
+            );
+            stop = true;
+        } else {
+            state.parsed_cards += parsed_page.len();
+            for card in parsed_page {
+                if state.seen.insert(card.advert_id.clone()) {
+                    new_cards.push(card);
+                }
+            }
+            if new_cards.is_empty() {
+                state.partial = true;
+                client.log_event("SEARCH", format!("No new listing IDs at page={page}"));
+                stop = true;
+            } else if state.known_total.is_none() {
+                state.partial = true;
+                stop = true;
+            } else {
+                state.next_page += 1;
+            }
+        }
+    }
+    let has_more = !stop && can_fetch_next(state.next_page, state.target, state.server_count);
+    if !has_more {
+        state.finalize();
+    }
+    check_control(control)?;
+    Ok(NextPageOutcome {
+        new_cards,
+        current_page: state.fetched_pages,
+        server_count: state.server_count,
+        total_pages: state.total_pages,
+        fetched_pages: state.fetched_pages,
+        partial: state.partial,
+        radius_boundary_stopped: state.boundary_stopped,
+        radius_verified: state.radius_verified,
+        has_more,
+    })
+}
+
+fn fetch_search_mode<T: Transport>(
+    client: &T,
+    request: &SearchRequest,
+    control: Option<&RequestControl>,
+    preview_only: bool,
+) -> Result<DownloadedSearch, CoreError> {
+    let first = fetch_first_page_with(client, request, control, preview_only)?;
+    let mut cards = first.cards;
+    let mut server_count = first.server_count;
+    let mut total_pages = first.total_pages;
+    let mut fetched_pages = first.fetched_pages;
+    let mut partial = first.partial;
+    let mut boundary_stopped = first.radius_boundary_stopped;
+    let mut radius_verified = first.radius_verified;
+    let mut parsed_cards = cards.len();
+    if let Some(mut pagination) = first.pagination {
+        let mut has_more = first.has_more;
+        while has_more {
+            let outcome = fetch_next_page_with(client, &mut pagination, control)?;
+            cards.extend(outcome.new_cards);
+            server_count = outcome.server_count;
+            total_pages = outcome.total_pages;
+            fetched_pages = outcome.fetched_pages;
+            partial = outcome.partial;
+            boundary_stopped = outcome.radius_boundary_stopped;
+            radius_verified = outcome.radius_verified;
+            has_more = outcome.has_more;
+        }
+        parsed_cards = pagination.parsed_card_count();
+        debug_assert_eq!(cards.len(), pagination.unique_card_count());
+    }
+    let count_mismatch = server_count.is_some_and(|count| cards.len() as u32 != count);
     client.log_event(
         "SEARCH",
         format!(
             "Search completed cards={} parsed_cards={} duplicates={} server_count={:?} count_mismatch={} fetched_pages={} total_pages={} partial={} radius_verified={} boundary_stopped={}",
             cards.len(),
             parsed_cards,
-            parsed_cards - cards.len(),
+            parsed_cards.saturating_sub(cards.len()),
             server_count,
             count_mismatch,
             fetched_pages,
@@ -860,11 +1051,11 @@ fn fetch_search_mode<T: Transport>(
             boundary_stopped
         ),
     );
-    check()?;
+    check_control(control)?;
     Ok(DownloadedSearch {
         cards,
-        city,
-        city_slug,
+        city: first.city,
+        city_slug: first.city_slug,
         server_count,
         total_pages,
         fetched_pages,

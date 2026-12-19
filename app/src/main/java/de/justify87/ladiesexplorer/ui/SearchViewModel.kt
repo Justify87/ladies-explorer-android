@@ -53,7 +53,7 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
 
     internal fun cancelActiveSearch() {
         val search = _searchUiState.value
-        if (searchRun == null || !search.loading || search.searchCancelling) return
+        if (searchRun == null || !search.isSearching || search.searchCancelling) return
         invalidateActiveSearch()
         _searchUiState.update { it.copy(searchCancelling = true) }
     }
@@ -73,7 +73,7 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
         val search = _searchUiState.value
         val discovery = _discoverState.value
         if (hasProfileEditor || !c.swipeVisible || search.profileOpen ||
-            discovery.busy || discovery.loading || search.loading ||
+            discovery.busy || discovery.loading || search.isSearching ||
             discovery.activeRunId != runId || search.response?.searchRunId != runId) return
         runAvailability(mode)
     }
@@ -81,7 +81,7 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
     internal fun runDiscoveryAvailability(mode: AvailabilityMode) {
         val search = _searchUiState.value
         if (hasProfileEditor || !search.lastSearchReady ||
-            !discoveryIdle(_discoverState.value, search)) return
+            !discoveryIdle(_discoverState.value, search) || search.isSearching) return
         runAvailability(mode)
     }
 
@@ -100,7 +100,7 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
 
     internal fun runSavedSearch(info: SavedSearchInfo) {
         if (!info.definitionSupported || loadingSavedSearch || hasProfileEditor || searchRun != null ||
-            !_searchUiState.value.lastSearchReady || _searchUiState.value.loading ||
+            !_searchUiState.value.lastSearchReady || _searchUiState.value.isSearching ||
             savedSearch.state.value.busy || home.state.value.loading || _discoverState.value.busy) return
         loadingSavedSearch = true
         draftEdited = true
@@ -109,10 +109,10 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
                 val definition = core.loadSavedSearch(info.searchId)
                 val draft = SearchDraft.from(definition.query, definition.local)
                 if (draft.city.isBlank() || hasProfileEditor || searchRun != null ||
-                    !_searchUiState.value.lastSearchReady || _searchUiState.value.loading ||
+                    !_searchUiState.value.lastSearchReady || _searchUiState.value.isSearching ||
                     savedSearch.state.value.busy || home.state.value.loading || _discoverState.value.busy) return@launch
                 _searchUiState.update { it.applyDraftChange(draft.applyTo(it)) }
-                startSearch(draft.request(), draft.local)
+                startSearch(draft.request(), draft.local, savedSearchId = info.searchId)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (failure: Exception) {
@@ -129,9 +129,12 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
     }
 
     // Searches may persist before delivery fails or is revoked; reconcile local state after drain.
-    private fun refreshAfterSourceSearch(invalidateProfileWindow: Boolean = true) {
+    private fun refreshAfterSourceSearch(
+        invalidateProfileWindow: Boolean = true,
+        background: Boolean = false,
+    ) {
         if (invalidateProfileWindow && c.swipeVisible) c.invalidateSwipeProfilesLocally()
-        c.refreshDiscovery()
+        c.refreshDiscoveryAfter(null, background = background)
         home.refresh()
         refreshFilterCatalog()
     }
@@ -143,8 +146,14 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
         }
     }
 
-    private fun startSearch(request: SearchRequest, local: LocalVisibility) {
-        if (hasProfileEditor || searchRun != null || !_searchUiState.value.lastSearchReady || _searchUiState.value.loading || savedSearch.state.value.busy || home.state.value.loading || _discoverState.value.busy) return
+    private fun startSearch(
+        request: SearchRequest,
+        local: LocalVisibility,
+        savedSearchId: String? = null,
+    ) {
+        if (hasProfileEditor || searchRun != null || !_searchUiState.value.lastSearchReady ||
+            _searchUiState.value.isSearching || savedSearch.state.value.busy ||
+            home.state.value.loading || _discoverState.value.busy) return
         draftEdited = true
         c.invalidateSwipeActions(invalidateProfiles = true)
         val control = RequestControl()
@@ -154,28 +163,77 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
         _searchUiState.update { it.beginRun(ticket) }
         val run = viewModelScope.launch(start = CoroutineStart.LAZY) {
             var acceptedRun = false
-            try {
-                val result = core.search(request, local, control)
-                if (!searchAccepted()) return@launch
+            var firstPresented = false
+            suspend fun resetWithFirstPage(step: SearchPageStep, openDiscovery: Boolean) {
                 val visibility = _discoverState.value.visibility
-                val cards = core.activeSearchCards(result.searchRunId, result.local, visibility)
-                if (!searchAccepted()) return@launch
+                val cards = core.activeSearchCards(step.response.searchRunId, step.response.local, visibility)
+                if (openDiscovery && !searchAccepted()) {
+                    throw CancellationException("Search cancelled before presenting page 1")
+                }
                 swipeSession.reset()
                 c.discoveryEpoch++
                 _discoverState.update {
-                    it.copy(cards = swipeSession.queue(cards, it.visibility), localCards = emptyList(), canUndoSwipe = false, gridUndo = null, swipeRestore = null,
-                        swipePresentationRevision = it.swipePresentationRevision + 1, nextCursor = null, activeRunId = result.searchRunId,
+                    it.copy(cards = swipeSession.queue(cards, it.visibility), localCards = emptyList(),
+                        canUndoSwipe = false, gridUndo = null, swipeRestore = null,
+                        swipePresentationRevision = it.swipePresentationRevision + 1,
+                        nextCursor = null, activeRunId = step.response.searchRunId,
                         loading = false, loadingMore = false,
                         savedLoadingMore = false, savedRecentLoadingMore = false, error = null)
                 }
-                _searchUiState.update { it.acceptRun(result, cards) }
-                withContext(NonCancellable) {
-                    persistLastSearch(result.query, result.local, core::saveLastSearch)
-                }
-                map.refresh()
+                _searchUiState.update { it.acceptPageStep(step, cards, openDiscovery = openDiscovery) }
+                firstPresented = true
                 acceptedRun = true
+                map.refresh()
+            }
+            suspend fun appendPageCards(step: SearchPageStep) {
+                if (_discoverState.value.busy || _searchUiState.value.activeProjectionPending) {
+                    _searchUiState.update { it.acceptPageStep(step, cards = null) }
+                    return
+                }
+                val visibility = _discoverState.value.visibility
+                val cards = core.activeSearchCards(step.response.searchRunId, step.response.local, visibility)
+                if (_discoverState.value.busy || _searchUiState.value.activeProjectionPending) {
+                    _searchUiState.update { it.acceptPageStep(step, cards = null) }
+                    return
+                }
+                // Keep swipeSession state intact so the active card and order stay stable.
+                _discoverState.update { it.copy(cards = swipeSession.queue(cards, it.visibility)) }
+                _searchUiState.update { it.acceptPageStep(step, cards) }
+                map.refresh()
+            }
+            try {
+                val session = core.startSearchSession(request, local, control, savedSearchId)
+                runPagedSearch(
+                    session = session,
+                    accepted = ::searchAccepted,
+                    onFirstPage = { step ->
+                        resetWithFirstPage(step, openDiscovery = true)
+                        withContext(NonCancellable) {
+                            persistLastSearch(step.response.query, step.response.local, core::saveLastSearch)
+                        }
+                    },
+                    onNextPage = { step -> appendPageCards(step) },
+                    onPartial = { step ->
+                        if (!firstPresented) resetWithFirstPage(step, openDiscovery = false)
+                        else appendPageCards(step)
+                        acceptedRun = true
+                    },
+                    onFirstPageError = { failure ->
+                        if (searchAccepted()) {
+                            _searchUiState.update {
+                                it.endRun(failure.message ?: "Online-Suche fehlgeschlagen")
+                            }
+                        }
+                    },
+                    onPageError = { failure ->
+                        _searchUiState.update {
+                            it.copy(loading = false, loadingPages = false, searchCancelling = false,
+                                error = failure.message ?: "Weitere Seiten konnten nicht geladen werden")
+                        }
+                    },
+                )
             } catch (cancellation: CancellationException) {
-                if (searchAccepted()) _searchUiState.update { it.endRun() }
+                if (!firstPresented && searchAccepted()) _searchUiState.update { it.endRun() }
                 throw cancellation
             } catch (failure: Exception) {
                 if (searchAccepted()) {
@@ -187,10 +245,10 @@ class SearchViewModel(private val c: DiscoveryController) : ViewModel() {
                 // Free the slot only after the native call has returned, then reconcile.
                 searchRun = null
                 searchControl = null
-                _searchUiState.update { it.copy(loading = false, searchCancelling = false) }
+                _searchUiState.update { it.copy(loading = false, loadingPages = false, searchCancelling = false) }
                 savedSearch.refresh()
-                // Preserve source policy for an accepted replacement run.
-                refreshAfterSourceSearch(invalidateProfileWindow = !acceptedRun)
+                // Keep the already-shown cards smooth when reconciling a committed run.
+                refreshAfterSourceSearch(invalidateProfileWindow = !acceptedRun, background = acceptedRun)
             }
         }
         searchRun = run

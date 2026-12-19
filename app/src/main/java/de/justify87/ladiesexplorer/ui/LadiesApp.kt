@@ -79,11 +79,15 @@ fun LadiesApp(
     )) { mutableStateOf(ShellRoute()) }
     val stateHolder = rememberSaveableStateHolder()
     val searchStateHolder = rememberSaveableStateHolder()
+    var lastDiscoveryEvent by rememberSaveable { mutableStateOf(search.openDiscoveryEvent) }
     var lastPresentedRun by rememberSaveable { mutableStateOf(search.response?.searchRunId) }
-    LaunchedEffect(search.response?.searchRunId) {
+    LaunchedEffect(search.openDiscoveryEvent, search.response?.searchRunId) {
         val run = search.response?.searchRunId
-        if (run != null && run != lastPresentedRun) {
-            lastPresentedRun = run
+        val eventChanged = search.openDiscoveryEvent != lastDiscoveryEvent
+        val runChanged = run != null && run != lastPresentedRun
+        if (eventChanged || runChanged) {
+            lastDiscoveryEvent = search.openDiscoveryEvent
+            if (run != null) lastPresentedRun = run
             if (!search.profileOpen && (route.root == RootDestination.Search || route.root == RootDestination.Discover)) {
                 route = route.select(if (route.root == RootDestination.Discover) route.discovery
                     else if (route.discovery == DiscoverMode.Grid) DiscoverMode.Grid else DiscoverMode.Swipe)
@@ -152,6 +156,7 @@ fun LadiesApp(
                 discoverVm.setLocationPreparationActive(false)
                 savedVm.cancelSavedStatus()
                 searchVm.savedSearch.cancelCheck()
+                searchVm.cancelActiveSearch()
             }
         }
         lifecycle.addObserver(observer)
@@ -281,13 +286,13 @@ fun LadiesApp(
                     }
                     if (route.root == RootDestination.Discover && route.discovery != DiscoverMode.Swipe) {
                         AvailabilityQuickChoice(search.headerAvailability(),
-                            discoveryIdle(discovery, search) && search.lastSearchReady &&
+                            discoveryIdle(discovery, search) && !search.isSearching && search.lastSearchReady &&
                                 !home.loading && !saved.busy,
                             null, searchVm::runDiscoveryAvailability)
                     }
                     if (route.root == RootDestination.Search && pane == SearchPane.Filters) {
                         ShellIconButton(onClick = { searchVm.savedSearch.open() },
-                            enabled = !search.loading && !saved.blockingNavigation && !home.loading && !discovery.busy) {
+                            enabled = !search.isSearching && !saved.blockingNavigation && !home.loading && !discovery.busy) {
                             BadgedBox(badge = { if (saved.searches.any { it.unreadNewResults }) Badge() }) {
                                 Icon(Icons.Default.Bookmarks, contentDescription = if (saved.searches.any { it.unreadNewResults })
                                     "Gespeicherte Suchen, neue Ergebnisse" else "Gespeicherte Suchen")
@@ -360,7 +365,7 @@ fun LadiesApp(
                                         route = route.select(mode)
                                     }
                                 },
-                                availabilityEnabled = !search.loading && !home.loading && !discovery.busy && !saved.busy,
+                                availabilityEnabled = !search.isSearching && !home.loading && !discovery.busy && !saved.busy,
                                 onAvailability = searchVm::runSwipeAvailability,
                                 onCancelSearch = searchVm::cancelActiveSearch,
                                 onRefresh = discoverVm::refreshSwipe,
@@ -449,10 +454,10 @@ fun LadiesApp(
                         }
                     ) { when (pane) {
                     SearchPane.SavedList -> SavedSearchOverview(
-                        state = saved, enabled = !search.loading && !home.loading && !discovery.busy,
+                        state = saved, enabled = !search.isSearching && !home.loading && !discovery.busy,
                         controller = searchVm.savedSearch, modifier = modifier)
                     SearchPane.SavedResults -> key(saved.result?.id) {
-                        SavedSearchResultsScreen(saved, !discovery.busy && !search.loading && !home.loading,
+                        SavedSearchResultsScreen(saved, !discovery.busy && !search.isSearching && !home.loading,
                             onMore = searchVm.savedSearch::more, onRetry = searchVm.savedSearch::retryResults,
                             onAcknowledge = { id, revision -> searchVm.savedSearch.acknowledge(id, revision, fromResults = true) },
                             onOpen = profileVm::openSavedSearchProfile, modifier = modifier)

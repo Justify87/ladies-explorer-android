@@ -3,8 +3,10 @@ package de.justify87.ladiesexplorer.ui
 import de.justify87.ladiesexplorer.core.Preference
 import de.justify87.ladiesexplorer.core.DiscoveryVisibility
 import de.justify87.ladiesexplorer.core.SavedSearchDefinition
+import de.justify87.ladiesexplorer.core.SearchPageStep
 import de.justify87.ladiesexplorer.core.SearchRequest
 import de.justify87.ladiesexplorer.core.SearchResponse
+import de.justify87.ladiesexplorer.core.SearchSessionClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -329,5 +331,152 @@ class SearchRunStateTest {
         assertFalse(searchEditable(ready.copy(lastSearchReady = false), saved))
         assertFalse(searchEditable(ready.beginRun(), saved))
         assertFalse(searchEditable(ready, saved.copy(overview = true)))
+    }
+
+    private fun pageStep(
+        id: Long,
+        currentPage: UInt,
+        totalPages: UInt,
+        hasMore: Boolean,
+        partial: Boolean = false,
+    ) = SearchPageStep(
+        response = response(id, partial = partial).copy(
+            serverCount = 3u,
+            totalPages = totalPages,
+            fetchedPages = currentPage,
+            radiusVerified = true,
+        ),
+        currentPage = currentPage,
+        totalPages = totalPages,
+        hasMore = hasMore,
+    )
+
+    @Test fun pagedSearchOpensDiscoveryAfterPageOneTracksProgressAndKeepsOrder() = runBlocking {
+        val pages = ArrayDeque(listOf(
+            pageStep(2L, 1u, 3u, hasMore = true) to listOf(card(1)),
+            pageStep(2L, 2u, 3u, hasMore = true) to listOf(card(1), card(2)),
+            pageStep(2L, 3u, 3u, hasMore = false) to listOf(card(1), card(2), card(3)),
+        ))
+        var closed = false
+        var currentCards = emptyList<de.justify87.ladiesexplorer.core.DiscoveryCard>()
+        val session = object : SearchSessionClient {
+            override suspend fun fetchFirstPage(): SearchPageStep =
+                pages.removeFirst().let { (step, cards) -> currentCards = cards; step }
+            override suspend fun fetchNextPage(): SearchPageStep =
+                pages.removeFirst().let { (step, cards) -> currentCards = cards; step }
+            override suspend fun finishPartial(): SearchPageStep = error("unexpected finishPartial")
+            override fun close() { closed = true }
+        }
+        val swipe = SwipeSession()
+        var state = SearchUiState().beginRun()
+        val progress = mutableListOf<String?>()
+        val events = mutableListOf<Long>()
+        val ok = runPagedSearch(
+            session = session,
+            accepted = { true },
+            onFirstPage = { step ->
+                swipe.reset()
+                state = state.acceptPageStep(step, currentCards, openDiscovery = true)
+                progress += searchProgressLabel(state)
+                events += state.openDiscoveryEvent
+                assertEquals(listOf(1L), swipe.queue(state.activeCards, DiscoveryVisibility.UNRATED).map { it.listingId })
+                // Simulate the user swiping card 1 while pages 2 and 3 load.
+                swipe.visit(SwipeStep(1L, 1L))
+            },
+            onNextPage = { step ->
+                state = state.acceptPageStep(step, currentCards)
+                progress += searchProgressLabel(state)
+                events += state.openDiscoveryEvent
+                val expectedTail = if (step.currentPage == 2u) listOf(2L) else listOf(2L, 3L)
+                assertEquals(expectedTail, swipe.queue(state.activeCards, DiscoveryVisibility.UNRATED).map { it.listingId })
+            },
+            onPartial = { error("unexpected partial") },
+            onFirstPageError = { error("unexpected error") },
+            onPageError = { error("unexpected page error") },
+        )
+        assertTrue(ok)
+        assertTrue(closed)
+        assertEquals(listOf("Seite 1 von 3", "Seite 2 von 3", null), progress)
+        assertEquals("Seite 3 von 3", searchProgressLabel(state.copy(loadingPages = true)))
+        assertEquals(listOf(1L, 1L, 1L), events)
+        assertEquals(listOf(1L, 2L, 3L), state.activeCards.map { it.listingId })
+        assertFalse(state.isSearching)
+        assertEquals(null, searchPartialLabel(state.response))
+    }
+
+    @Test fun pagedSearchCancelAfterSecondPageKeepsPartialVisibleAndFormatsLabel() = runBlocking {
+        var accepted = true
+        var finishCalls = 0
+        var closed = false
+        var currentCards = listOf(card(1))
+        val session = object : SearchSessionClient {
+            override suspend fun fetchFirstPage(): SearchPageStep = pageStep(5L, 1u, 3u, hasMore = true)
+            override suspend fun fetchNextPage(): SearchPageStep {
+                currentCards = listOf(card(1), card(2))
+                accepted = false
+                return pageStep(5L, 2u, 3u, hasMore = true)
+            }
+            override suspend fun finishPartial(): SearchPageStep {
+                finishCalls++
+                return pageStep(5L, 2u, 3u, hasMore = false, partial = true)
+            }
+            override fun close() { closed = true }
+        }
+        var state = SearchUiState().beginRun()
+        val seenLabels = mutableListOf<String?>()
+        val ok = runPagedSearch(
+            session = session,
+            accepted = { accepted },
+            onFirstPage = { step ->
+                state = state.acceptPageStep(step, currentCards, openDiscovery = true)
+                seenLabels += searchProgressLabel(state)
+            },
+            onNextPage = { error("cancelled page must finalize partial") },
+            onPartial = { step ->
+                state = state.acceptPageStep(step, currentCards)
+            },
+            onFirstPageError = { error("unexpected error") },
+            onPageError = { error("unexpected page error") },
+        )
+        assertTrue(ok)
+        assertTrue(closed)
+        assertEquals(1, finishCalls)
+        assertEquals(listOf("Seite 1 von 3"), seenLabels)
+        assertEquals(listOf(1L, 2L), state.activeCards.map { it.listingId })
+        assertFalse(state.isSearching)
+        assertEquals(true, state.response?.partial)
+        assertEquals("Teilergebnis (2 von 3 Seiten)", searchPartialLabel(state.response))
+    }
+
+    @Test fun pagedSearchFirstPageErrorPreservesPreviousResult() = runBlocking {
+        var finishCalls = 0
+        var closed = false
+        val session = object : SearchSessionClient {
+            override suspend fun fetchFirstPage(): SearchPageStep = error("boom")
+            override suspend fun fetchNextPage(): SearchPageStep = error("unexpected")
+            override suspend fun finishPartial(): SearchPageStep {
+                finishCalls++
+                error("must not finalize")
+            }
+            override fun close() { closed = true }
+        }
+        val previous = response(1L)
+        var state = SearchUiState().acceptRun(previous, listOf(card(1))).beginRun()
+        val ok = runPagedSearch(
+            session = session,
+            accepted = { true },
+            onFirstPage = { error("unexpected") },
+            onNextPage = { error("unexpected") },
+            onPartial = { error("unexpected") },
+            onFirstPageError = { err -> state = state.endRun(err.message) },
+            onPageError = { error("unexpected") },
+        )
+        assertFalse(ok)
+        assertTrue(closed)
+        assertEquals(0, finishCalls)
+        assertEquals(previous, state.response)
+        assertEquals(listOf(1L), state.activeCards.map { it.listingId })
+        assertEquals("boom", state.error)
+        assertFalse(state.isSearching)
     }
 }

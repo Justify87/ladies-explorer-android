@@ -24,6 +24,8 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension, params};
 use thiserror::Error;
 
+pub use source::{SearchPageStep, SearchSession};
+
 uniffi::setup_scaffolding!();
 
 #[derive(Debug, Error, uniffi::Error)]
@@ -185,7 +187,7 @@ pub struct NativeProfileProjection {
 
 #[derive(uniffi::Object)]
 pub struct LadiesCore {
-    db: Mutex<Connection>,
+    db: Arc<Mutex<Connection>>,
     diagnostics: Arc<diagnostics::Diagnostics>,
     recorder: Arc<http_capture::HttpRecorder>,
     source_session: source::SourceSession,
@@ -224,7 +226,7 @@ impl LadiesCore {
             source::SourceSession::new(Arc::clone(&diagnostics), Arc::clone(&recorder))?;
         let media_http = media::HttpFetcher::new(Arc::clone(&recorder))?;
         Ok(Arc::new(Self {
-            db: Mutex::new(db),
+            db: Arc::new(Mutex::new(db)),
             diagnostics,
             recorder,
             source_session,
@@ -291,6 +293,20 @@ impl LadiesCore {
             .export(std::path::Path::new(&directory))
             .map(|p| p.to_string_lossy().into_owned())
             .map_err(|e| CoreError::Storage(format!("HAR export failed: {e}")))
+    }
+
+    pub fn start_search_session(
+        &self,
+        query: SearchRequest,
+        local: LocalVisibility,
+        saved_search_id: Option<String>,
+    ) -> Result<Arc<SearchSession>, CoreError> {
+        Ok(source::start_search_session(
+            self,
+            query,
+            local,
+            saved_search_id,
+        ))
     }
 
     pub fn search_source(

@@ -18,18 +18,18 @@ pub(super) fn save_search(
     save_search_with_control(core, request, downloaded, None)
 }
 
-pub(super) fn save_search_with_control(
-    core: &LadiesCore,
-    request: &SearchRequest,
-    downloaded: DownloadedSearch,
-    control: Option<&RequestControl>,
-) -> Result<SearchResult, CoreError> {
-    if let Some(control) = control {
-        control.check()?;
-    }
-    let mut db = core.connection()?;
-    let tx = db.transaction()?;
-    let filters = json!({
+pub(super) struct RunProgressMeta {
+    pub server_count: Option<u32>,
+    pub total_pages: u32,
+    pub fetched_pages: u32,
+    pub partial: bool,
+    pub radius_boundary_stopped: bool,
+    pub radius_verified: bool,
+    pub finished: bool,
+}
+
+fn search_filters_json(request: &SearchRequest) -> Result<String, CoreError> {
+    Ok(json!({
         "category": request.category,
         "age_min": request.age_min,
         "age_max": request.age_max,
@@ -37,39 +37,38 @@ pub(super) fn save_search_with_control(
         "height_max": request.height_max,
         "selected": serde_json::from_str::<serde_json::Value>(&request.filters_json)
             .map_err(|e| CoreError::InvalidInput(format!("Invalid filters JSON: {e}")))?,
-    });
-    let metadata = json!({
+    })
+    .to_string())
+}
+
+fn search_metadata_json(request: &SearchRequest, meta: &RunProgressMeta) -> String {
+    json!({
         "requested_radius_km": request.radius_km,
-        "partial": downloaded.partial,
-        "radius_boundary_stopped": downloaded.radius_boundary_stopped,
-        "server_advert_count": downloaded.server_count,
-        "total_pages": downloaded.total_pages,
-        "fetched_pages": downloaded.fetched_pages,
-        "radius_verified": downloaded.radius_verified,
-    });
-    tx.execute(
-        "INSERT INTO search_runs
-         (city, city_slug, radius_km, filters_json, advert_count, distance_searched,
-          metadata_json, finished_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
-        params![
-            downloaded.city,
-            downloaded.city_slug,
-            request.radius_km,
-            filters.to_string(),
-            downloaded.server_count,
-            downloaded.radius_verified.then_some(request.radius_km),
-            metadata.to_string(),
-        ],
-    )?;
-    let run_id = tx.last_insert_rowid();
-    let mut profiles = Vec::with_capacity(downloaded.cards.len());
-    for (position, card) in downloaded.cards.iter().enumerate() {
+        "partial": meta.partial,
+        "radius_boundary_stopped": meta.radius_boundary_stopped,
+        "server_advert_count": meta.server_count,
+        "total_pages": meta.total_pages,
+        "fetched_pages": meta.fetched_pages,
+        "radius_verified": meta.radius_verified,
+    })
+    .to_string()
+}
+
+fn insert_search_cards(
+    tx: &rusqlite::Transaction<'_>,
+    run_id: i64,
+    start_position: i64,
+    cards: &[Card],
+    control: Option<&RequestControl>,
+) -> Result<Vec<SearchCard>, CoreError> {
+    let mut profiles = Vec::with_capacity(cards.len());
+    for (offset, card) in cards.iter().enumerate() {
         if let Some(control) = control {
             control.check()?;
         }
-        let (listing_id, person_id) = upsert_listing(&tx, card)?;
-        crate::map::prepare_evidence(&tx, listing_id, &card.city, None)?;
+        let position = start_position + offset as i64;
+        let (listing_id, person_id) = upsert_listing(tx, card)?;
+        crate::map::prepare_evidence(tx, listing_id, &card.city, None)?;
         tx.execute(
             "INSERT INTO search_results
              (search_run_id, listing_id, position, name, city, thumbnail_url,
@@ -78,7 +77,7 @@ pub(super) fn save_search_with_control(
             params![
                 run_id,
                 listing_id,
-                (position + 1) as i64,
+                position,
                 card.name,
                 card.city,
                 card.thumbnail_url,
@@ -100,7 +99,7 @@ pub(super) fn save_search_with_control(
                 listing_id,
                 run_id,
                 json!({
-                    "position": position + 1, "name": card.name, "city": card.city
+                    "position": position, "name": card.name, "city": card.city
                 })
                 .to_string()
             ],
@@ -117,6 +116,49 @@ pub(super) fn save_search_with_control(
             has_ai_content: card.has_ai_content,
         });
     }
+    Ok(profiles)
+}
+
+fn save_search_in_db(
+    db: &mut Connection,
+    request: &SearchRequest,
+    city: String,
+    city_slug: &str,
+    cards: &[Card],
+    meta: RunProgressMeta,
+    control: Option<&RequestControl>,
+) -> Result<SearchResult, CoreError> {
+    if let Some(control) = control {
+        control.check()?;
+    }
+    let tx = db.transaction()?;
+    let filters = search_filters_json(request)?;
+    let metadata = search_metadata_json(request, &meta);
+    let sql = if meta.finished {
+        "INSERT INTO search_runs
+         (city, city_slug, radius_km, filters_json, advert_count, distance_searched,
+          metadata_json, finished_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+    } else {
+        "INSERT INTO search_runs
+         (city, city_slug, radius_km, filters_json, advert_count, distance_searched,
+          metadata_json, finished_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)"
+    };
+    tx.execute(
+        sql,
+        params![
+            city,
+            city_slug,
+            request.radius_km,
+            filters,
+            meta.server_count,
+            meta.radius_verified.then_some(request.radius_km),
+            metadata,
+        ],
+    )?;
+    let run_id = tx.last_insert_rowid();
+    let profiles = insert_search_cards(&tx, run_id, 1, cards, control)?;
     if let Some(control) = control {
         control.check()?;
     }
@@ -126,17 +168,119 @@ pub(super) fn save_search_with_control(
             query: request.clone(),
             local: crate::saved_search::LocalVisibility::default(),
             search_run_id: run_id,
-            city: downloaded.city,
+            city,
             requested_radius_km: request.radius_km,
-            server_count: downloaded.server_count,
-            total_pages: downloaded.total_pages,
-            fetched_pages: downloaded.fetched_pages,
-            partial: downloaded.partial,
-            radius_boundary_stopped: downloaded.radius_boundary_stopped,
-            radius_verified: downloaded.radius_verified,
+            server_count: meta.server_count,
+            total_pages: meta.total_pages,
+            fetched_pages: meta.fetched_pages,
+            partial: meta.partial,
+            radius_boundary_stopped: meta.radius_boundary_stopped,
+            radius_verified: meta.radius_verified,
         },
         profiles,
     })
+}
+
+pub(super) fn save_search_page(
+    db: &mut Connection,
+    request: &SearchRequest,
+    city: String,
+    city_slug: &str,
+    cards: &[Card],
+    meta: RunProgressMeta,
+    control: Option<&RequestControl>,
+) -> Result<SearchResult, CoreError> {
+    save_search_in_db(db, request, city, city_slug, cards, meta, control)
+}
+
+pub(super) fn append_search_page(
+    db: &mut Connection,
+    run_id: i64,
+    request: &SearchRequest,
+    start_position: i64,
+    cards: &[Card],
+    meta: &RunProgressMeta,
+    control: Option<&RequestControl>,
+) -> Result<Vec<SearchCard>, CoreError> {
+    if let Some(control) = control {
+        control.check()?;
+    }
+    let tx = db.transaction()?;
+    let profiles = insert_search_cards(&tx, run_id, start_position, cards, control)?;
+    let metadata = search_metadata_json(request, meta);
+    let sql = if meta.finished {
+        "UPDATE search_runs
+         SET advert_count=?2, distance_searched=?3, metadata_json=?4,
+             finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE search_run_id=?1"
+    } else {
+        "UPDATE search_runs
+         SET advert_count=?2, distance_searched=?3, metadata_json=?4
+         WHERE search_run_id=?1"
+    };
+    tx.execute(
+        sql,
+        params![
+            run_id,
+            meta.server_count,
+            meta.radius_verified.then_some(request.radius_km),
+            metadata,
+        ],
+    )?;
+    if let Some(control) = control {
+        control.check()?;
+    }
+    tx.commit()?;
+    Ok(profiles)
+}
+
+pub(super) fn finish_search_run(
+    db: &mut Connection,
+    run_id: i64,
+    request: &SearchRequest,
+    meta: &RunProgressMeta,
+) -> Result<(), CoreError> {
+    let metadata = search_metadata_json(request, meta);
+    db.execute(
+        "UPDATE search_runs
+         SET advert_count=?2, distance_searched=?3, metadata_json=?4,
+             finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE search_run_id=?1",
+        params![
+            run_id,
+            meta.server_count,
+            meta.radius_verified.then_some(request.radius_km),
+            metadata,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(super) fn save_search_with_control(
+    core: &LadiesCore,
+    request: &SearchRequest,
+    downloaded: DownloadedSearch,
+    control: Option<&RequestControl>,
+) -> Result<SearchResult, CoreError> {
+    let mut db = core.connection()?;
+    let meta = RunProgressMeta {
+        server_count: downloaded.server_count,
+        total_pages: downloaded.total_pages,
+        fetched_pages: downloaded.fetched_pages,
+        partial: downloaded.partial,
+        radius_boundary_stopped: downloaded.radius_boundary_stopped,
+        radius_verified: downloaded.radius_verified,
+        finished: true,
+    };
+    save_search_in_db(
+        &mut db,
+        request,
+        downloaded.city,
+        &downloaded.city_slug,
+        &downloaded.cards,
+        meta,
+        control,
+    )
 }
 
 fn upsert_listing(db: &Connection, card: &Card) -> Result<(i64, i64), CoreError> {

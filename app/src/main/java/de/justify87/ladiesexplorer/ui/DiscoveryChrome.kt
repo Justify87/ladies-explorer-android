@@ -140,19 +140,25 @@ internal fun DiscoveryHeaderControls(
 }
 
 internal fun hasDiscoverySearchStatus(state: SearchUiState): Boolean =
-    state.loading || state.error != null || state.response?.let { it.partial || !it.radiusVerified } == true
+    state.isSearching || state.error != null || state.response?.let { it.partial || !it.radiusVerified } == true
 
 @Composable
 internal fun DiscoverySearchRunStatus(state: SearchUiState, onCancel: () -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         val active = state.response
-        if (active != null && (active.partial || !active.radiusVerified)) {
-            Text("Teilergebnis / Radius nicht bestätigt", color = MaterialTheme.colorScheme.error,
+        if (!state.loadingPages) {
+            searchPartialLabel(active)?.let { label ->
+                Text(label, color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.labelMedium)
+            }
+        } else if (active != null && !active.radiusVerified) {
+            Text("Radius nicht bestätigt", color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.labelMedium)
         }
-        if (state.loading) {
+        if (state.isSearching) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Suche läuft …", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                Text(searchProgressLabel(state) ?: "Suche läuft …",
+                    modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                 TextButton(onClick = onCancel, enabled = !state.searchCancelling,
                     modifier = Modifier.heightIn(min = ShellMetrics.touch)) {
                     Text(if (state.searchCancelling) "Wird beendet …" else "Abbrechen")

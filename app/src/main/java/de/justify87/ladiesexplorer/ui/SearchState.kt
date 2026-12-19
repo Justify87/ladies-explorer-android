@@ -3,18 +3,22 @@ package de.justify87.ladiesexplorer.ui
 import de.justify87.ladiesexplorer.core.DiscoveryCard
 import de.justify87.ladiesexplorer.core.LocalVisibility
 import de.justify87.ladiesexplorer.core.SavedSearchDefinition
+import de.justify87.ladiesexplorer.core.SearchPageStep
 import de.justify87.ladiesexplorer.core.SearchResponse
 import de.justify87.ladiesexplorer.core.SearchRequest
+import de.justify87.ladiesexplorer.core.SearchSessionClient
 import de.justify87.ladiesexplorer.core.SourceFilterCatalog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal fun searchEditable(search: SearchUiState, saved: SavedSearchUiState): Boolean =
     saved.pane == SearchPane.Filters && !saved.busy &&
-        search.lastSearchReady && !search.loading && !search.actionBusy && !search.profileOpen
+        search.lastSearchReady && !search.isSearching && !search.actionBusy && !search.profileOpen
 
 // The native projection resolves criteria from the persisted run or saved result, never the draft.
 sealed interface ProfileMatchContext {
@@ -155,19 +159,122 @@ internal suspend fun refreshSearchFilters(
     }
 }
 
+internal fun searchProgressLabel(state: SearchUiState): String? = when {
+    state.searchCancelling -> "Wird beendet …"
+    state.loadingPages && state.totalPages > 0u ->
+        "Seite ${state.currentPage} von ${state.totalPages}"
+    state.loadingPages && state.currentPage > 0u ->
+        "Seite ${state.currentPage} …"
+    state.loading -> "Suche läuft …"
+    else -> null
+}
+
+internal fun searchPartialLabel(response: SearchResponse?): String? {
+    if (response == null || (!response.partial && response.radiusVerified)) return null
+    val pages = if (response.totalPages > 0u) {
+        "Teilergebnis (${response.fetchedPages} von ${response.totalPages} Seiten)"
+    } else {
+        "Teilergebnis (${response.fetchedPages} Seiten)"
+    }
+    return if (!response.radiusVerified) "$pages · Radius nicht bestätigt" else pages
+}
+
 internal fun SearchUiState.beginRun(attemptId: Long = searchAttemptId + 1): SearchUiState = copy(
-    searchAttemptId = attemptId, loading = true, searchCancelling = false, error = null, profileRead = null, profileOpen = false,
+    searchAttemptId = attemptId, loading = true, loadingPages = false, searchCancelling = false,
+    currentPage = 0u, totalPages = 0u, error = null, profileRead = null, profileOpen = false,
     profileRetryFromArchive = false, profileSourceRetryAllowed = false, retryProfileListingId = null,
 )
 
 internal fun SearchUiState.endRun(errorMessage: String? = null): SearchUiState =
-    copy(loading = false, searchCancelling = false, error = errorMessage)
+    copy(loading = false, loadingPages = false, searchCancelling = false,
+        currentPage = 0u, totalPages = 0u, error = errorMessage)
 
 internal fun SearchUiState.acceptRun(
     run: SearchResponse,
     cards: List<DiscoveryCard>,
-): SearchUiState = copy(loading = false, searchCancelling = false, error = null, response = run,
+): SearchUiState = copy(loading = false, loadingPages = false, searchCancelling = false,
+    currentPage = run.fetchedPages, totalPages = run.totalPages, error = null, response = run,
     activeCards = cards, activeProjectionPending = false, activeProjectionError = null)
+
+internal fun SearchUiState.acceptPageStep(
+    step: SearchPageStep,
+    cards: List<DiscoveryCard>?,
+    openDiscovery: Boolean = false,
+): SearchUiState = copy(
+    loading = false,
+    loadingPages = step.hasMore,
+    searchCancelling = if (step.hasMore) searchCancelling else false,
+    currentPage = step.currentPage,
+    totalPages = step.totalPages,
+    openDiscoveryEvent = if (openDiscovery) openDiscoveryEvent + 1 else openDiscoveryEvent,
+    error = null,
+    response = step.response,
+    activeCards = cards ?: activeCards,
+    activeProjectionPending = if (cards != null) false else activeProjectionPending,
+    activeProjectionError = if (cards != null) null else activeProjectionError,
+)
+
+internal suspend fun runPagedSearch(
+    session: SearchSessionClient,
+    accepted: () -> Boolean,
+    onFirstPage: suspend (SearchPageStep) -> Unit,
+    onNextPage: suspend (SearchPageStep) -> Unit,
+    onPartial: suspend (SearchPageStep) -> Unit,
+    onFirstPageError: suspend (Exception) -> Unit,
+    onPageError: suspend (Exception) -> Unit,
+): Boolean {
+    var firstCommitted = false
+    var completed = false
+    try {
+        val first = session.fetchFirstPage()
+        firstCommitted = true
+        if (!accepted()) {
+            val partial = withContext(NonCancellable) { session.finishPartial() }
+            completed = true
+            withContext(NonCancellable) { onPartial(partial) }
+            return true
+        }
+        onFirstPage(first)
+        var step = first
+        while (step.hasMore) {
+            if (!accepted()) {
+                val partial = withContext(NonCancellable) { session.finishPartial() }
+                completed = true
+                withContext(NonCancellable) { onPartial(partial) }
+                return true
+            }
+            step = session.fetchNextPage()
+            if (step.hasMore && !accepted()) {
+                val partial = withContext(NonCancellable) { session.finishPartial() }
+                completed = true
+                withContext(NonCancellable) { onPartial(partial) }
+                return true
+            }
+            onNextPage(step)
+        }
+        completed = true
+        return true
+    } catch (cancellation: CancellationException) {
+        if (firstCommitted && !completed) {
+            val partial = withContext(NonCancellable) { session.finishPartial() }
+            completed = true
+            withContext(NonCancellable) { onPartial(partial) }
+        }
+        throw cancellation
+    } catch (failure: Exception) {
+        if (firstCommitted && !completed) {
+            val partial = withContext(NonCancellable) { session.finishPartial() }
+            completed = true
+            withContext(NonCancellable) { onPartial(partial) }
+            onPageError(failure)
+            return true
+        }
+        onFirstPageError(failure)
+        return false
+    } finally {
+        session.close()
+    }
+}
 
 internal fun SearchUiState.applyDraftChange(next: SearchUiState): SearchUiState =
     next.copy(response = response, activeCards = activeCards, error = null,

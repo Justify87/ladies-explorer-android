@@ -317,10 +317,16 @@ internal fun DiscoverScreen(
             availabilityEnabled && matchingRun && started, availability, state.canUndoSwipe)
         val sourceContext = if (!matchingRun) "Suchwechsel" else if (active == null) "Lokaler Bestand" else "Aktive Suche"
         val notices = buildList {
-            if (search.loading) add(ProfileNotice("Suche läuft", if (search.searchCancelling) "Suche wird beendet …" else "Suche läuft …",
+            if (search.isSearching) add(ProfileNotice("Suche läuft",
+                searchProgressLabel(search) ?: "Suche läuft …",
                 "Abbrechen", !search.searchCancelling, onCancelSearch))
-            if (active != null && (active.partial || !active.radiusVerified)) add(ProfileNotice("Teilergebnis / Radius",
-                "Teilergebnis / Radius nicht bestätigt", warning = true))
+            if (!search.loadingPages) {
+                searchPartialLabel(active)?.let { label ->
+                    add(ProfileNotice("Teilergebnis / Radius", label, warning = true))
+                }
+            } else if (active != null && !active.radiusVerified) {
+                add(ProfileNotice("Radius", "Radius nicht bestätigt", warning = true))
+            }
             search.error?.let { add(ProfileNotice("Suchfehler", it, warning = true)) }
             state.mergeNotice?.let { add(ProfileNotice("Identität", it)) }
             state.mutationError?.let { add(ProfileNotice("Entscheidungsfehler", it, warning = true)) }

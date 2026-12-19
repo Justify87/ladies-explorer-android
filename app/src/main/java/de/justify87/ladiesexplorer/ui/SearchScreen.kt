@@ -78,7 +78,7 @@ internal fun SearchScreen(
     val editing = editor != null
     val draft = editor?.draft ?: SearchDraft.from(search)
     val state = draft.applyTo(search)
-    val enabled = search.lastSearchReady && !search.loading && !saved.busy && (if (editing) canStartSearch else canEditDraft)
+    val enabled = search.lastSearchReady && !search.isSearching && !saved.busy && (if (editing) canStartSearch else canEditDraft)
     val savedActions = enabled && canStartSearch && saved.listAvailable
     var resultsVisible by rememberSaveable { mutableStateOf(false) }
     var filterQuery by rememberSaveable { mutableStateOf("") }
@@ -135,13 +135,13 @@ internal fun SearchScreen(
                     }
                 } else {
                     Button(
-                        onClick = if (state.loading) onCancelSearch else ({
+                        onClick = if (state.isSearching) onCancelSearch else ({
                             if (currentFilterContext === filterContext) onSearch(draft)
                         }),
-                        enabled = !state.searchCancelling && (state.loading || (canStartSearch && enabled && state.city.isNotBlank())),
+                        enabled = !state.searchCancelling && (state.isSearching || (canStartSearch && enabled && state.city.isNotBlank())),
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).heightIn(min = 48.dp),
                     ) {
-                        Text(if (state.searchCancelling) "Wird beendet …" else if (state.loading) "Abbrechen" else "Suchen")
+                        Text(if (state.searchCancelling) "Wird beendet …" else if (state.isSearching) "Abbrechen" else "Suchen")
                     }
                 }
             }
@@ -158,10 +158,15 @@ internal fun SearchScreen(
                         Text("Filter ändern")
                     }
                 }
-                if (state.loading && !editorVisible) item {
+                if (state.isSearching && !editorVisible) item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator()
-                        TextButton(onClick = onCancelSearch, enabled = !state.searchCancelling) { Text(if (state.searchCancelling) "Suche wird beendet …" else "Suche abbrechen") }
+                        Text(searchProgressLabel(state) ?: "Suche läuft …",
+                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                            style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = onCancelSearch, enabled = !state.searchCancelling) {
+                            Text(if (state.searchCancelling) "Suche wird beendet …" else "Suche abbrechen")
+                        }
                     }
                 }
                 state.filterError?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }

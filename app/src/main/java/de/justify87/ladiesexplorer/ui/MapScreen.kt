@@ -148,13 +148,15 @@ internal fun MapScreen(
     }
 
     val visibleState = if (membershipCurrent) state else state.copy(overview = null, loading = state.error == null)
-    val searchWarning = search.error != null || search.response?.let { it.partial || !it.radiusVerified } == true
+    val searchWarning = search.error != null ||
+        (!search.loadingPages && search.response?.let { it.partial || !it.radiusVerified } == true) ||
+        search.response?.radiusVerified == false
     val warning = searchWarning || visibleState.error != null || tileState == MapTileState.Failed
     val summary = when {
         search.error != null -> "Suchfehler"
         visibleState.error != null || tileState == MapTileState.Failed -> "Kartenfehler"
-        search.response?.let { it.partial || !it.radiusVerified } == true -> "Teilergebnis / Radius"
-        search.loading -> "Suche läuft"
+        !search.loadingPages && search.response?.let { it.partial || !it.radiusVerified } == true -> "Teilergebnis / Radius"
+        search.isSearching -> searchProgressLabel(search) ?: "Suche läuft"
         visibleState.resolving -> "Standortaufbereitung"
         visibleState.loading -> "Kartenbestand wird geladen"
         else -> "Profile und Status"
